@@ -41,7 +41,7 @@ body:not(.open) .player{display:none!important}
 #toast{flex-basis:100%;background:#1c2430ee;border-radius:8px;padding:8px 10px;font-size:14px}
 #toast:empty{display:none}
 .poi{font-size:22px;line-height:28px;text-align:center}
-#dash{position:fixed;left:16px;bottom:calc(132px + env(safe-area-inset-bottom));z-index:1000;background:#1c2430ee;border-radius:8px;padding:6px 10px}
+#dash{white-space:pre-line;max-width:62vw;position:fixed;left:16px;bottom:calc(132px + env(safe-area-inset-bottom));z-index:1000;background:#1c2430ee;border-radius:8px;padding:6px 10px}
 #panel{position:fixed;inset:0;z-index:2500;background:#0d4f8bf5;display:none;flex-direction:column;justify-content:center;gap:10px;padding:24px;overflow:auto}
 #panel button{border:0;border-radius:10px;padding:13px;font:600 16px system-ui;background:#fff;color:#000}
 [data-w="1"] .leaflet-tile-pane{filter:brightness(.4) saturate(.6)}
@@ -57,6 +57,7 @@ body:not(.open) .player{display:none!important}
 @keyframes blink{50%{opacity:0}}
 #tutor{position:fixed;inset:0;z-index:2800;background:#0d4f8bf2;display:none;flex-direction:column;align-items:center;justify-content:center;gap:24px;padding:32px;text-align:center;font-size:19px}
 #ok{border:0;border-radius:12px;padding:14px 36px;font:600 18px system-ui;background:#ffd23f}
+#sos{display:none;position:fixed;right:16px;bottom:calc(190px + env(safe-area-inset-bottom));z-index:1000;border:0;border-radius:10px;padding:10px 12px;font:600 15px system-ui;background:#ffd23f}
 </style>
 </head>
 <body>
@@ -67,8 +68,9 @@ body:not(.open) .player{display:none!important}
 <div class="player"><label aria-label="Добавить музыку">＋♫<input id="files" type="file" accept="audio/*,.mp3,.m4a" multiple hidden></label><div id="track">Добавьте свою музыку</div><button id="prev" aria-label="Назад">⏮</button><button id="play" aria-label="Играть или пауза">▶</button><button id="next" aria-label="Дальше">⏭</button></div>
 <div class="menu"><button id="more">☰ Ещё</button><button id="horn" aria-label="Гудок">📣</button><button id="music" aria-label="Плеер" aria-expanded="false">🎵</button><button id="taxi">🚕 Такси</button><div id="money"></div><input id="addr" placeholder="Улица и дом" enterkeyhint="search"><button id="find" aria-label="Проложить маршрут">🔍</button><div id="toast"></div></div>
 <div id="dash"></div>
+<button id="sos">🆘 Подвезти топливо</button>
 <div id="tutor"><div id="lesson"></div><button id="ok"></button></div>
-<div id="panel"><div id="tasks"></div><div>Гараж</div><div id="shop" style="display:contents"></div><button id="pizza">🍕 Доставка пиццы</button><button id="layer"></button><button id="weather">Погода: день</button><button id="mute">Звук: вкл</button><button id="again-tutor">Показать обучение</button><button id="close">Вернуться в игру</button></div>
+<div id="panel"><div id="tasks"></div><div>Гараж</div><div id="shop" style="display:contents"></div><button id="pizza">🍕 Доставка пиццы</button><button id="grade"></button><button id="layer"></button><button id="weather">Погода: день</button><button id="mute">Звук: вкл</button><button id="again-tutor">Показать обучение</button><button id="close">Вернуться в игру</button></div>
 <div id="load">Загружаю дороги Самары…</div>
 <div id="win"><div id="result"></div><button id="again">Ехать ещё раз</button></div>
 <script>
@@ -112,11 +114,11 @@ function nearest(p) {
   let best = null;
   const cx = Math.floor(p[0] / CELL), cy = Math.floor(p[1] / CELL);
   for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++)
-    for (const [a, b] of grid.get((cx+i) + ',' + (cy+j)) || []) {
+    for (const [a, b, name] of grid.get((cx+i) + ',' + (cy+j)) || []) {
       const dx = b[0]-a[0], dy = b[1]-a[1];
       const t = Math.max(0, Math.min(1, ((p[0]-a[0])*dx + (p[1]-a[1])*dy) / (dx*dx + dy*dy || 1)));
       const q = [a[0] + dx*t, a[1] + dy*t], d = gap(p, q);
-      if (!best || d < best.d) best = {d, q, angle: Math.atan2(dx, dy) * 180 / Math.PI};
+      if (!best || d < best.d) best = {d, q, name, angle: Math.atan2(dx, dy) * 180 / Math.PI};
     }
   return best;
 }
@@ -160,7 +162,7 @@ function addRoads(els) {
       const main = !/service|pedestrian|track/.test(w.tags.highway);
       if (main && one >= 0) a.out.push(v);
       if (main && one <= 0) b.out.push(u);
-      const seg = [a.p, b.p];
+      const seg = [a.p, b.p, w.tags.name];
       for (let x = Math.floor(Math.min(a.p[0], b.p[0]) / CELL); x <= Math.floor(Math.max(a.p[0], b.p[0]) / CELL); x++)
         for (let y = Math.floor(Math.min(a.p[1], b.p[1]) / CELL); y <= Math.floor(Math.max(a.p[1], b.p[1]) / CELL); y++) {
           const k = x + ',' + y;
@@ -443,7 +445,7 @@ const cars = [
 const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch (e) { return d; } };
 const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
 let owned = load('owned', ['std']), ride = cars.find(c => c.id === load('ride', 'std')) || cars[0];
-let fuel = 100, weather = 0, sound = true, ac, motor, clock = 0, cop = null, odo = 0, trail = [], last2, stations = [], cams = [];
+let fuel = load('fuel', 100), weather = 0, sound = true, ac, motor, clock = 0, cop = null, odo = 0, trail = [], last2, stations = [], cams = [];
 const lights = new Map(), cooled = new Map();
 // мотор: два тона, выхлопной шум и фильтр, который открывается под газом
 function buildMotor() {
@@ -482,6 +484,17 @@ function runMotor(v, gas, dt) {
   set(motor.out.gain, !sound ? 0 : (gas ? 0.16 : 0.07) * (shifted ? 0.4 : 1), shifted ? 0.01 : 0.08);
 }
 addEventListener('visibilitychange', () => document.hidden ? ac?.suspend() : ac?.resume());
+// топливо: бак и расход в литрах, как у настоящих машин
+const specs = {std:[50, 8], taxi:[50, 8.5], sport:[60, 12], race:[70, 18]}; // бак л, л на 100 км
+const grades = [{name:'АИ-92', price:66.3, boost:0.95}, {name:'АИ-95', price:71.8, boost:1}, {name:'АИ-100', price:99.9, boost:1.1}];
+let grade = load('grade', 1), savedAt = 0;
+const showGrade = () => $('grade').textContent = `Топливо: ${grades[grade].name}, ${grades[grade].price.toFixed(2).replace('.', ',')} ₽/л`;
+function buy(litres) {
+  const {price, name} = grades[grade], tank = specs[ride.id][0];
+  const got = Math.min(litres, money / price), cost = Math.round(got * price);
+  fuel = Math.min(100, fuel + got / tank * 100); wallet(-cost); save('fuel', fuel);
+  return [got, `${name}: ${got.toFixed(1)} л за ${cost} ₽`];
+}
 function beep(freq, len = 0.2, type = 'square') {
   if (!ac || !sound) return;
   const o = ac.createOscillator(), g = ac.createGain();
@@ -517,11 +530,14 @@ function endChase(caught) {
 function extras(dt) {
   const me = xy(pos), v = Math.abs(speed);
   clock += dt;
-  if (!stations.length) { stations = spots(6, '⛽'); cams = spots(8, '📷'); paint(); }
-  fuel = Math.max(0, fuel - v * dt / 80);
+  if (!stations.length) { stations = spots(25, '⛽'); cams = spots(8, '📷'); paint(); }
+  const [tank, per100] = specs[ride.id];
+  const burn = v * dt / 1000 * per100 / 100 * (1 + Math.max(0, v * 3.6 - 90) / 150) * (weather === 2 ? 1.1 : 1) + 0.8 * dt / 3600;
+  fuel = Math.max(0, fuel - burn / tank * 100);
+  if (clock - savedAt > 5) { savedAt = clock; save('fuel', fuel); }
   if (v < 8 && fuel < 95 && stations.some(s => gap(s.p, me) < 35)) {
-    const cost = Math.min(money, Math.round((100 - fuel) * 2));
-    fuel = 100; wallet(-cost); toast(`Полный бак: ${cost} ₽`); beep(700);
+    const [got, text] = buy((100 - fuel) / 100 * tank);
+    if (got > 0.05) { toast(text); beep(700); }
   }
   if (motor) runMotor(v, keys.up && fuel > 0, dt);
   const ready = k => (cooled.get(k) || 0) < clock && cooled.set(k, clock + 12);
@@ -546,8 +562,18 @@ function extras(dt) {
     if (odo - cop.d < 8) endChase(true);
     else if (odo - cop.d > 250 || cop.t > 40) endChase(false);
   }
-  $('dash').textContent = `${Math.round(v * 3.6)} км/ч, бак ${Math.round(fuel)}%`;
+  $('sos').style.display = fuel < 10 ? 'block' : 'none';
+  $('dash').textContent = `${nearest(me)?.name || 'Проезд без названия'}\n${Math.round(v * 3.6)} км/ч, бак ${(fuel * tank / 100).toFixed(1)} л, запас ${Math.round(fuel * tank / per100)} км`;
 }
+// экстренная заправка: 10 л и 200 ₽ за доставку; без денег привезут 5 л бесплатно
+$('sos').onclick = () => {
+  if (money < 200 + grades[grade].price) {
+    fuel = Math.min(100, fuel + 500 / specs[ride.id][0]); save('fuel', fuel); toast('Выручили: 5 л бесплатно');
+  } else { wallet(-200); toast(buy(10)[1] + ', доставка 200 ₽'); }
+  beep(700); $('sos').style.display = 'none';
+};
+$('grade').onclick = () => { grade = (grade + 1) % 3; save('grade', grade); showGrade(); };
+showGrade();
 function panel() {
   $('panel').style.display = 'flex';
   $('panel').style.justifyContent = 'flex-start';
@@ -722,7 +748,7 @@ function frame(now) {
   if (mode !== 'stars' || target < places.length) {
     time += dt;
     // скорость в метрах в секунду (аркадная)
-    speed += ((keys.up ? (fuel > 0 ? ride.power : 6) : 0) - (keys.down ? (weather === 2 ? 20 : 50) : 0)) * dt;
+    speed += ((keys.up ? (fuel > 0 ? ride.power * grades[grade].boost : 6) : 0) - (keys.down ? (weather === 2 ? 20 : 50) : 0)) * dt;
     if (!keys.up && !keys.down) speed *= Math.pow(weather === 2 ? 0.75 : 0.35, dt);
     speed = Math.max(-12, Math.min(fuel > 0 ? ride.max : 5, speed));
     const turn = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
