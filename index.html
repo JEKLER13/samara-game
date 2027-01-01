@@ -28,6 +28,9 @@ body{font:600 15px system-ui,sans-serif;touch-action:none;user-select:none;-webk
 .star{font-size:32px;line-height:36px;text-align:center}
 #win{position:fixed;inset:0;z-index:2000;background:#0d4f8bee;display:none;flex-direction:column;align-items:center;justify-content:center;gap:18px;font-size:22px;text-align:center}
 #win button{font:inherit;padding:14px 28px;border:0;border-radius:12px;background:#ffd23f}
+.player{position:fixed;left:10px;right:10px;top:calc(76px + env(safe-area-inset-top));z-index:1000;display:flex;align-items:center;gap:6px;background:#1c2430ee;padding:6px;border-radius:12px}
+.player button,.player label{border:0;border-radius:8px;background:#3b4758;color:#fff;min-width:38px;height:36px;display:flex;align-items:center;justify-content:center;font-size:16px}
+#track{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13px}
 </style>
 </head>
 <body>
@@ -35,6 +38,7 @@ body{font:600 15px system-ui,sans-serif;touch-action:none;user-select:none;-webk
 <div class="hud"><div id="goal"></div><div id="info"></div></div>
 <div class="pad steer" style="left:10px"><button data-k="left" aria-label="Влево">◀</button><button data-k="right" aria-label="Вправо">▶</button></div>
 <div class="pad pedals" style="right:10px"><button data-k="down" aria-label="Тормоз и назад">Тормоз</button><button data-k="up" aria-label="Газ">Газ</button></div>
+<div class="player"><label aria-label="Добавить музыку">＋♫<input id="files" type="file" accept="audio/*,.mp3,.m4a" multiple hidden></label><div id="track">Добавьте свою музыку</div><button id="prev" aria-label="Назад">⏮</button><button id="play" aria-label="Играть или пауза">▶</button><button id="next" aria-label="Дальше">⏭</button></div>
 <div id="load">Загружаю дороги Самары…</div>
 <div id="win"><div id="result"></div><button id="again">Ехать ещё раз</button></div>
 <script>
@@ -87,11 +91,11 @@ function nearest(p) {
 }
 
 async function loadRoads() {
-  const query = '[out:json][timeout:25];way["highway"~"^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street)(_link)?$"](53.180,50.083,53.218,50.128);(._;>;);out body;';
+  const query = '[out:json][timeout:25];way["highway"~"^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|service|pedestrian|track)(_link)?$"](53.180,50.083,53.218,50.128);(._;>;);out body;';
   const use = data => { if (!data?.elements?.length) throw new Error('пустой ответ'); build(data.elements); };
   // 1) файл roads.json рядом с игрой, 2) сохранённая копия, 3) серверы
   try { const r = await fetch('roads.json'); if (r.ok) return use(await r.json()); } catch (e) {}
-  try { const saved = localStorage.getItem('roads'); if (saved) return use(JSON.parse(saved)); } catch (e) {}
+  try { const saved = localStorage.getItem('roads2'); if (saved) return use(JSON.parse(saved)); } catch (e) {}
   const errors = [];
   const servers = ['https://maps.mail.ru/osm/tools/overpass/api/interpreter', 'https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
   for (const [i, server] of servers.entries()) {
@@ -103,7 +107,7 @@ async function loadRoads() {
       if (!r.ok) throw new Error('код ' + r.status);
       const data = await r.json();
       use(data);
-      try { localStorage.setItem('roads', JSON.stringify(data)); } catch (e) {}
+      try { localStorage.setItem('roads2', JSON.stringify(data)); } catch (e) {}
       return;
     } catch (e) { errors.push(`${i+1}: ${e.message}`); }
   }
@@ -118,8 +122,10 @@ function build(els) {
       const u = w.nodes[i-1], v = w.nodes[i], a = nodes.get(u), b = nodes.get(v);
       if (!a || !b) continue;
       a.all.push(v); b.all.push(u);
-      if (one >= 0) a.out.push(v);
-      if (one <= 0) b.out.push(u);
+      // поток машин не заезжает во дворы
+      const main = !/service|pedestrian|track/.test(w.tags.highway);
+      if (main && one >= 0) a.out.push(v);
+      if (main && one <= 0) b.out.push(u);
       const seg = [a.p, b.p];
       for (let x = Math.floor(Math.min(a.p[0], b.p[0]) / CELL); x <= Math.floor(Math.max(a.p[0], b.p[0]) / CELL); x++)
         for (let y = Math.floor(Math.min(a.p[1], b.p[1]) / CELL); y <= Math.floor(Math.max(a.p[1], b.p[1]) / CELL); y++) {
@@ -187,8 +193,68 @@ function traffic(dt) {
   }
 }
 
+// плеер
+const audio = new Audio(), list = [];
+let cur = 0;
+function playTrack(i) {
+  if (!list.length) return;
+  cur = (i + list.length) % list.length;
+  audio.src = list[cur].url;
+  $('track').textContent = list[cur].name;
+  audio.play().catch(() => {});
+}
+$('files').onchange = e => {
+  const was = list.length;
+  for (const f of e.target.files) list.push({name: f.name.replace(/\.\w+$/, ''), url: URL.createObjectURL(f)});
+  if (!was) playTrack(0);
+};
+$('play').onclick = () => { if (!list.length) $('files').click(); else if (audio.paused) audio.play(); else audio.pause(); };
+$('prev').onclick = () => playTrack(cur - 1);
+$('next').onclick = () => playTrack(cur + 1);
+audio.onplay = () => $('play').textContent = '⏸';
+audio.onpause = () => $('play').textContent = '▶';
+audio.onended = () => playTrack(cur + 1);
+
+// навигатор: кратчайший путь по дорогам
+const line = L.polyline([], {color:'#7b2ff7', weight:7, opacity:.7}).addTo(map);
+let routeAge = 9, routeLen = 0;
+function nodeNear(p) {
+  return roadIds.reduce((m, id) => gap(nodes.get(id).p, p) < gap(nodes.get(m).p, p) ? id : m);
+}
+function route(from, to) {
+  const dist = new Map([[from, 0]]), prev = new Map(), heap = [[0, from]];
+  while (heap.length) {
+    const [d, id] = heap[0], tail = heap.pop();
+    if (heap.length) {
+      let i = 0;
+      for (;;) {
+        let c = 2*i + 1;
+        if (c >= heap.length) break;
+        if (c+1 < heap.length && heap[c+1][0] < heap[c][0]) c++;
+        if (heap[c][0] >= tail[0]) break;
+        heap[i] = heap[c]; i = c;
+      }
+      heap[i] = tail;
+    }
+    if (id === to) break;
+    if (d > dist.get(id)) continue;
+    for (const n of nodes.get(id).all) {
+      const nd = d + gap(nodes.get(id).p, nodes.get(n).p);
+      if (nd >= (dist.get(n) ?? Infinity)) continue;
+      dist.set(n, nd); prev.set(n, id);
+      let i = heap.push([nd, n]) - 1;
+      while (i && heap[(i-1)>>1][0] > nd) { heap[i] = heap[(i-1)>>1]; i = (i-1)>>1; }
+      heap[i] = [nd, n];
+    }
+  }
+  const path = [];
+  for (let id = to; id != null; id = prev.get(id)) path.push(ll(nodes.get(id).p));
+  routeLen = dist.get(to) ?? 0;
+  return path.reverse();
+}
+
 function reset() {
-  pos = [...start]; heading = nearest(xy(pos)).angle; npcs.forEach(c => c.from = null); speed = 0; target = 0; time = 0;
+  routeAge = 9; line.setLatLngs([]); pos = [...start]; heading = nearest(xy(pos)).angle; npcs.forEach(c => c.from = null); speed = 0; target = 0; time = 0;
   star.setLatLng(places[0].slice(1));
   $('win').style.display = 'none';
 }
@@ -234,16 +300,21 @@ function frame(now) {
       }
     }
     traffic(dt);
+    routeAge += dt;
+    if (routeAge > 1) {
+      routeAge = 0;
+      line.setLatLngs(route(nodeNear(xy(pos)), nodeNear(xy(places[target].slice(1)))));
+    }
 
     const [name, lat, lng] = places[target];
     const dy = (lat - pos[0]) * 111320, dx = (lng - pos[1]) * mLng;
     const dist = Math.hypot(dx, dy);
     $('goal').innerHTML = `<span id="arrow" style="transform:rotate(${Math.atan2(dx, dy)}rad)">↑</span> ${name}`;
-    $('info').textContent = `${Math.round(dist)} м, собрано ${target} из ${places.length}, ${Math.floor(time)} с`;
+    $('info').textContent = `${Math.round(routeLen || dist)} м, собрано ${target} из ${places.length}, ${Math.floor(time)} с`;
 
     if (dist < 45) {
       tg?.HapticFeedback?.notificationOccurred('success');
-      target++;
+      target++; routeAge = 9; line.setLatLngs([]);
       if (target < places.length) star.setLatLng(places[target].slice(1));
       else {
         $('result').textContent = `Вся Самара объехана за ${Math.floor(time)} секунд!`;
