@@ -22,7 +22,9 @@ body{font:600 15px system-ui,sans-serif;touch-action:none;user-select:none;-webk
 .pedals [data-k=down]{height:64px;background-color:#b3303f}
 .pedals [data-k=up]{height:100px;background-color:#23804a}
 .pad button.on{transform:translateY(4px);box-shadow:0 1px 0 #0b0f15;filter:brightness(1.4)}
-#car{width:40px;height:72px}
+#car{width:28px;height:50px}
+.npc{width:20px;height:36px}
+#load{position:fixed;inset:0;z-index:3000;background:#0d4f8b;display:flex;align-items:center;justify-content:center;padding:24px;text-align:center}
 .star{font-size:32px;line-height:36px;text-align:center}
 #win{position:fixed;inset:0;z-index:2000;background:#0d4f8bee;display:none;flex-direction:column;align-items:center;justify-content:center;gap:18px;font-size:22px;text-align:center}
 #win button{font:inherit;padding:14px 28px;border:0;border-radius:12px;background:#ffd23f}
@@ -33,6 +35,7 @@ body{font:600 15px system-ui,sans-serif;touch-action:none;user-select:none;-webk
 <div class="hud"><div id="goal"></div><div id="info"></div></div>
 <div class="pad steer" style="left:10px"><button data-k="left" aria-label="Влево">◀</button><button data-k="right" aria-label="Вправо">▶</button></div>
 <div class="pad pedals" style="right:10px"><button data-k="down" aria-label="Тормоз и назад">Тормоз</button><button data-k="up" aria-label="Газ">Газ</button></div>
+<div id="load">Загружаю дороги Самары…</div>
 <div id="win"><div id="result"></div><button id="again">Ехать ещё раз</button></div>
 <script>
 const tg = window.Telegram?.WebApp;
@@ -49,11 +52,11 @@ const places = [
 ];
 const start = [53.1950, 50.1040];
 
-const map = L.map('map', {zoomControl:false, dragging:false, touchZoom:false, doubleClickZoom:false, scrollWheelZoom:false, keyboard:false, zoomSnap:0}).setView(start, 16);
+const map = L.map('map', {zoomControl:false, dragging:false, touchZoom:false, doubleClickZoom:false, scrollWheelZoom:false, keyboard:false, zoomSnap:0}).setView(start, 18);
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:19, keepBuffer:4, attribution:'© OpenStreetMap'}).addTo(map);
 map.attributionControl.setPrefix(false);
 
-const car = L.marker(start, {zIndexOffset:500, icon:L.divIcon({className:'', iconSize:[40,72], html:
+const car = L.marker(start, {zIndexOffset:500, icon:L.divIcon({className:'', iconSize:[28,50], html:
  '<svg id="car" viewBox="0 0 40 72"><ellipse cx="20" cy="39" rx="19" ry="33" fill="#0004"/><g fill="#161616"><rect x="1" y="11" width="7" height="14" rx="3"/><rect x="32" y="11" width="7" height="14" rx="3"/><rect x="1" y="49" width="7" height="14" rx="3"/><rect x="32" y="49" width="7" height="14" rx="3"/></g><path d="M11 2Q20 0 29 2Q35 5 35 16L34 30L35 45V63Q34 70 28 70H12Q6 70 5 63V45L6 30L5 16Q5 5 11 2Z" fill="#d62839" stroke="#7a0f1c" stroke-width="1.5"/><path d="M16 3V21M24 3V21M16 58V69M24 58V69" stroke="#fff" stroke-width="3"/><path d="M9 28Q20 20 31 28L29 35H11Z" fill="#a8dcf5" stroke="#223" /><rect x="11" y="35" width="18" height="15" rx="3" fill="#b51d2e"/><path d="M16 36V49M24 36V49" stroke="#fff" stroke-width="3"/><path d="M11 50H29L31 57Q20 61 9 57Z" fill="#7fb8d6" stroke="#223"/><path d="M8 34L10 36V49L8 52ZM32 34L30 36V49L32 52Z" fill="#334"/><g fill="#d62839" stroke="#7a0f1c"><path d="M6 27L1 29V32L6 31ZM34 27L39 29V32L34 31Z"/></g><g fill="#fff3a0"><path d="M8 7L14 3V7L8 11ZM32 7L26 3V7L32 11Z"/></g><rect x="7" y="62" width="34" height="0"/><path d="M8 66H14M26 66H32" stroke="#ff9b00" stroke-width="3"/><rect x="7" y="63" width="26" height="3" rx="1" fill="#3a0a10"/></svg>'})}).addTo(map);
 const star = L.marker(start, {icon:L.divIcon({className:'star', iconSize:[36,36], html:'⭐'})}).addTo(map);
 
@@ -61,8 +64,119 @@ const $ = id => document.getElementById(id);
 const keys = {};
 let pos, heading, speed, target, time, last;
 
+const K = 111320, KX = K * Math.cos(53.2 * Math.PI / 180);
+const xy = p => [p[1] * KX, p[0] * K];
+const ll = p => [p[1] / K, p[0] / KX];
+const nodes = new Map(), segs = [], grid = new Map(), CELL = 60;
+let roadIds = [], npcs = [];
+const pick = a => a[Math.floor(Math.random() * a.length)];
+const gap = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+
+// ближайшая точка на дороге
+function nearest(p) {
+  let best = null;
+  const cx = Math.floor(p[0] / CELL), cy = Math.floor(p[1] / CELL);
+  for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++)
+    for (const [a, b] of grid.get((cx+i) + ',' + (cy+j)) || []) {
+      const dx = b[0]-a[0], dy = b[1]-a[1];
+      const t = Math.max(0, Math.min(1, ((p[0]-a[0])*dx + (p[1]-a[1])*dy) / (dx*dx + dy*dy || 1)));
+      const q = [a[0] + dx*t, a[1] + dy*t], d = gap(p, q);
+      if (!best || d < best.d) best = {d, q, angle: Math.atan2(dx, dy) * 180 / Math.PI};
+    }
+  return best;
+}
+
+async function loadRoads() {
+  const query = '[out:json][timeout:25];way["highway"~"^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street)(_link)?$"](53.180,50.083,53.218,50.128);(._;>;);out body;';
+  for (const server of ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter']) {
+    try {
+      const r = await fetch(server + '?data=' + encodeURIComponent(query), {signal: AbortSignal.timeout(30000)});
+      const data = await r.json();
+      if (data.elements?.length) return build(data.elements);
+    } catch (e) {}
+  }
+  $('load').textContent = 'Дороги не загрузились. Проверьте интернет и обновите страницу.';
+}
+
+function build(els) {
+  for (const e of els) if (e.type === 'node') nodes.set(e.id, {p: xy([e.lat, e.lon]), out: [], all: []});
+  for (const w of els) if (w.type === 'way') {
+    const one = w.tags.oneway === '-1' ? -1 : (w.tags.oneway === 'yes' || w.tags.junction === 'roundabout') ? 1 : 0;
+    for (let i = 1; i < w.nodes.length; i++) {
+      const u = w.nodes[i-1], v = w.nodes[i], a = nodes.get(u), b = nodes.get(v);
+      if (!a || !b) continue;
+      a.all.push(v); b.all.push(u);
+      if (one >= 0) a.out.push(v);
+      if (one <= 0) b.out.push(u);
+      const seg = [a.p, b.p];
+      for (let x = Math.floor(Math.min(a.p[0], b.p[0]) / CELL); x <= Math.floor(Math.max(a.p[0], b.p[0]) / CELL); x++)
+        for (let y = Math.floor(Math.min(a.p[1], b.p[1]) / CELL); y <= Math.floor(Math.max(a.p[1], b.p[1]) / CELL); y++) {
+          const k = x + ',' + y;
+          if (!grid.has(k)) grid.set(k, []);
+          grid.get(k).push(seg);
+        }
+    }
+  }
+  // берём только связанную сеть дорог вокруг старта, чтобы все звёзды были достижимы
+  const linked = [...nodes.keys()].filter(id => nodes.get(id).all.length);
+  const close = (point, ids) => ids.reduce((m, id) => gap(nodes.get(id).p, xy(point)) < gap(nodes.get(m).p, xy(point)) ? id : m);
+  const first = close(start, linked), seen = new Set([first]);
+  for (const id of seen) for (const n of nodes.get(id).all) seen.add(n);
+  roadIds = [...seen];
+  start.splice(0, 2, ...ll(nodes.get(first).p));
+  for (const place of places) place.splice(1, 2, ...ll(nodes.get(close(place.slice(1), roadIds)).p));
+
+  const colors = ['#2a6fdb', '#f4f4f4', '#222222', '#f2b705', '#2e9e5b'];
+  npcs = Array.from({length: 40}, () => {
+    const icon = L.divIcon({className:'', iconSize:[20,36], html:`<svg class="npc" viewBox="0 0 20 36"><rect x="1" y="1" width="18" height="34" rx="6" fill="${pick(colors)}" stroke="#333"/><path d="M4 10h12l-1 6H5zM5 25h10l1 4H4z" fill="#9cc9e0"/></svg>`});
+    return {m: L.marker(start, {icon}).addTo(map)};
+  });
+  reset();
+  $('load').style.display = 'none';
+  requestAnimationFrame(frame);
+}
+
+function spawn(c) {
+  const me = xy(pos);
+  for (let i = 0; i < 300; i++) {
+    const id = pick(roadIds), d = gap(nodes.get(id).p, me);
+    if (d > 80 && d < 400 && nodes.get(id).out.length) {
+      Object.assign(c, {from: id, to: pick(nodes.get(id).out), t: 0, v: 9 + Math.random() * 9, wait: 0});
+      return;
+    }
+  }
+  c.from = null;
+}
+
+function traffic(dt) {
+  const me = xy(pos);
+  for (const c of npcs) {
+    if (c.from == null) { spawn(c); continue; }
+    let a = nodes.get(c.from), b = nodes.get(c.to), len = gap(a.p, b.p) || 1;
+    c.wait = Math.max(0, c.wait - dt);
+    if (!c.wait) c.t += c.v * dt;
+    if (c.t >= len) {
+      const next = b.out.filter(n => n !== c.from);
+      if (!next.length) { spawn(c); continue; }
+      c.t -= len; c.from = c.to; c.to = pick(next);
+      a = b; b = nodes.get(c.to); len = gap(a.p, b.p) || 1;
+    }
+    const ux = (b.p[0]-a.p[0]) / len, uy = (b.p[1]-a.p[1]) / len, t = Math.min(c.t, len);
+    const p = [a.p[0] + ux*t + uy*3.5, a.p[1] + uy*t - ux*3.5]; // правая полоса
+    c.m.setLatLng(ll(p));
+    c.m.getElement().firstChild.style.transform = `rotate(${Math.atan2(ux, uy)}rad)`;
+    const d = gap(p, me);
+    if (d > 450) spawn(c);
+    else if (d < 9 && !c.wait) { // авария
+      c.wait = 2; speed = -speed * 0.4;
+      time += 3;
+      tg?.HapticFeedback?.impactOccurred('heavy');
+    }
+  }
+}
+
 function reset() {
-  pos = [...start]; heading = 0; speed = 0; target = 0; time = 0;
+  pos = [...start]; heading = nearest(xy(pos)).angle; npcs.forEach(c => c.from = null); speed = 0; target = 0; time = 0;
   star.setLatLng(places[0].slice(1));
   $('win').style.display = 'none';
 }
@@ -83,15 +197,31 @@ function frame(now) {
   if (target < places.length) {
     time += dt;
     // скорость в метрах в секунду (аркадная)
-    speed += ((keys.up ? 60 : 0) - (keys.down ? 80 : 0)) * dt;
+    speed += ((keys.up ? 30 : 0) - (keys.down ? 50 : 0)) * dt;
     if (!keys.up && !keys.down) speed *= Math.pow(0.35, dt);
-    speed = Math.max(-30, Math.min(90, speed));
+    speed = Math.max(-12, Math.min(45, speed));
     const turn = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
-    heading += turn * 130 * dt * Math.max(-1, Math.min(1, speed / 20));
+    heading += turn * 130 * dt * Math.max(-1, Math.min(1, speed / 10));
     const rad = heading * Math.PI / 180;
     const mLng = 111320 * Math.cos(pos[0] * Math.PI / 180);
     pos[0] += Math.cos(rad) * speed * dt / 111320;
     pos[1] += Math.sin(rad) * speed * dt / mLng;
+
+    // держим машину на дороге
+    const road = nearest(xy(pos));
+    if (road) {
+      if (road.d > 7) {
+        const m = xy(pos), f = 7 / road.d;
+        pos = ll([road.q[0] + (m[0]-road.q[0])*f, road.q[1] + (m[1]-road.q[1])*f]);
+        speed *= Math.pow(0.4, dt);
+      }
+      // лёгкая помощь: выравниваем по дороге, когда руль отпущен
+      if (!turn && Math.abs(speed) > 2) {
+        let diff = ((road.angle - heading) % 180 + 270) % 180 - 90;
+        if (Math.abs(diff) < 40) heading += diff * Math.min(1, dt * 3);
+      }
+    }
+    traffic(dt);
 
     const [name, lat, lng] = places[target];
     const dy = (lat - pos[0]) * 111320, dx = (lng - pos[1]) * mLng;
@@ -110,12 +240,11 @@ function frame(now) {
     }
   }
   car.setLatLng(pos);
-  map.setView(pos, 16, {animate:false});
+  map.setView(pos, 18, {animate:false});
   $('car').style.transform = `rotate(${heading}deg)`;
   requestAnimationFrame(frame);
 }
-reset();
-requestAnimationFrame(frame);
+loadRoads();
 </script>
 </body>
 </html>
