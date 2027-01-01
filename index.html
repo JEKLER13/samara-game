@@ -40,6 +40,20 @@ body:not(.open) .player{display:none!important}
 #money{background:#1c2430ee;border-radius:8px;padding:8px 10px}
 #toast{flex-basis:100%;background:#1c2430ee;border-radius:8px;padding:8px 10px;font-size:14px}
 #toast:empty{display:none}
+.poi{font-size:22px;line-height:28px;text-align:center}
+#dash{position:fixed;left:16px;bottom:calc(132px + env(safe-area-inset-bottom));z-index:1000;background:#1c2430ee;border-radius:8px;padding:6px 10px}
+#panel{position:fixed;inset:0;z-index:2500;background:#0d4f8bf5;display:none;flex-direction:column;justify-content:center;gap:10px;padding:24px;overflow:auto}
+#panel button{border:0;border-radius:10px;padding:13px;font:600 16px system-ui;background:#fff;color:#000}
+[data-w="1"] .leaflet-tile-pane{filter:brightness(.4) saturate(.6)}
+[data-w="2"] .leaflet-tile-pane{filter:saturate(.15) brightness(1.15)}
+[data-w]:after{content:"";position:fixed;inset:0;z-index:900;pointer-events:none}
+[data-w="1"]:after{background:radial-gradient(circle at 50% 50%,#fff3 0,#0000 30%,#0008 70%)}
+[data-w="2"]:after{background:radial-gradient(#fff 2px,#0000 3px) 0 0/47px 53px,radial-gradient(#fff 1.5px,#0000 2px) 20px 30px/31px 37px;animation:snow 2s linear infinite}
+@keyframes snow{to{background-position:0 53px,20px 104px}}
+.npc .l,.npc .r,.npc .s{display:none}
+.npc.left .l,.npc.right .r{display:inline;animation:blink .6s steps(1) infinite}
+.npc.stop .s{display:inline}
+@keyframes blink{50%{opacity:0}}
 </style>
 </head>
 <body>
@@ -48,7 +62,9 @@ body:not(.open) .player{display:none!important}
 <div class="pad steer" style="left:10px"><button data-k="left" aria-label="Влево">◀</button><button data-k="right" aria-label="Вправо">▶</button></div>
 <div class="pad pedals" style="right:10px"><button data-k="down" aria-label="Тормоз и назад">Тормоз</button><button data-k="up" aria-label="Газ">Газ</button></div>
 <div class="player"><label aria-label="Добавить музыку">＋♫<input id="files" type="file" accept="audio/*,.mp3,.m4a" multiple hidden></label><div id="track">Добавьте свою музыку</div><button id="prev" aria-label="Назад">⏮</button><button id="play" aria-label="Играть или пауза">▶</button><button id="next" aria-label="Дальше">⏭</button></div>
-<div class="menu"><button id="music" aria-label="Плеер" aria-expanded="false">🎵</button><button id="taxi">🚕 Такси</button><div id="money"></div><input id="addr" placeholder="Улица и дом" enterkeyhint="search"><button id="find" aria-label="Проложить маршрут">🔍</button><div id="toast"></div></div>
+<div class="menu"><button id="more">☰ Ещё</button><button id="horn" aria-label="Гудок">📣</button><button id="music" aria-label="Плеер" aria-expanded="false">🎵</button><button id="taxi">🚕 Такси</button><div id="money"></div><input id="addr" placeholder="Улица и дом" enterkeyhint="search"><button id="find" aria-label="Проложить маршрут">🔍</button><div id="toast"></div></div>
+<div id="dash"></div>
+<div id="panel"><div>Гараж</div><div id="shop" style="display:contents"></div><button id="pizza">🍕 Доставка пиццы</button><button id="weather">Погода: день</button><button id="mute">Звук: вкл</button><button id="close">Вернуться в игру</button></div>
 <div id="load">Загружаю дороги Самары…</div>
 <div id="win"><div id="result"></div><button id="again">Ехать ещё раз</button></div>
 <script>
@@ -83,6 +99,7 @@ const xy = p => [p[1] * KX, p[0] * K];
 const ll = p => [p[1] / K, p[0] / KX];
 const nodes = new Map(), segs = [], grid = new Map(), CELL = 60;
 let roadIds = [], npcs = [];
+const signals = new Set();
 const pick = a => a[Math.floor(Math.random() * a.length)];
 const gap = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 
@@ -127,6 +144,7 @@ async function loadRoads() {
 const edges = new Set();
 function addRoads(els) {
   for (const e of els) if (e.type === 'node' && !nodes.has(e.id)) nodes.set(e.id, {p: xy([e.lat, e.lon]), out: [], all: []});
+  for (const e of els) if (e.type === 'node' && e.tags?.highway === 'traffic_signals') signals.add(e.id);
   for (const w of els) if (w.type === 'way') {
     const one = w.tags.oneway === '-1' ? -1 : (w.tags.oneway === 'yes' || w.tags.junction === 'roundabout') ? 1 : 0;
     for (let i = 1; i < w.nodes.length; i++) {
@@ -166,7 +184,7 @@ function build(els) {
 
   const colors = ['#2a6fdb', '#f4f4f4', '#222222', '#f2b705', '#2e9e5b'];
   npcs = Array.from({length: 22}, () => {
-    const icon = L.divIcon({className:'', iconSize:[16,29], html:`<svg class="npc" viewBox="0 0 20 36"><rect x="1" y="1" width="18" height="34" rx="6" fill="${pick(colors)}" stroke="#333"/><path d="M4 10h12l-1 6H5zM5 25h10l1 4H4z" fill="#9cc9e0"/></svg>`});
+    const icon = L.divIcon({className:'', iconSize:[16,29], html:`<svg class="npc" viewBox="0 0 20 36"><rect x="1" y="1" width="18" height="34" rx="6" fill="${pick(colors)}" stroke="#333"/><path d="M4 10h12l-1 6H5zM5 25h10l1 4H4z" fill="#9cc9e0"/><g class="s" fill="#ff1f1f" stroke="#fff"><rect x="6" y="31" width="8" height="5"/></g><g fill="#ffae00" stroke="#000"><g class="l"><circle cx="3" cy="4" r="4"/><circle cx="3" cy="32" r="4"/></g><g class="r"><circle cx="17" cy="4" r="4"/><circle cx="17" cy="32" r="4"/></g></g></svg>`});
     return {m: L.marker(start, {icon}).addTo(map)};
   });
   reset();
@@ -181,30 +199,52 @@ function spawn(c) {
   for (let i = 0; i < 60 && pool.length; i++) {
     const id = pick(pool), d = gap(nodes.get(id).p, me);
     if (d > 80 && d < 400 && nodes.get(id).out.length) {
-      Object.assign(c, {from: id, to: pick(nodes.get(id).out), t: 0, v: 9 + Math.random() * 9, wait: 0});
+      Object.assign(c, {from: id, to: pick(nodes.get(id).out), t: 0, v: 9 + Math.random() * 9, wait: 0, plan: []});
       return;
     }
   }
   c.from = null;
 }
 
+// машина заранее выбирает путь, чтобы включить поворотник
+const bearing = (u, v) => { const a = nodes.get(u).p, b = nodes.get(v).p; return Math.atan2(b[0]-a[0], b[1]-a[1]) * 180 / Math.PI; };
+function lookAhead(c) {
+  let prev = c.from, id = c.to, d = gap(nodes.get(prev).p, nodes.get(id).p) - c.t, i = 0;
+  const now = bearing(c.from, c.to);
+  while (d < 45) {
+    if (i === c.plan.length) {
+      const options = nodes.get(id).out.filter(n => n !== prev);
+      if (!options.length) break;
+      c.plan.push(pick(options));
+    }
+    const next = c.plan[i++];
+    const turn = ((bearing(id, next) - now) % 360 + 540) % 360 - 180;
+    if (Math.abs(turn) > 35) return turn > 0 ? 'right' : 'left';
+    d += gap(nodes.get(id).p, nodes.get(next).p); prev = id; id = next;
+  }
+  return '';
+}
 function traffic(dt) {
   const me = xy(pos);
   for (const c of npcs) {
     if (c.from == null) { spawn(c); continue; }
     let a = nodes.get(c.from), b = nodes.get(c.to), len = gap(a.p, b.p) || 1;
     c.wait = Math.max(0, c.wait - dt);
-    if (!c.wait) c.t += c.v * dt;
+    const signal = lookAhead(c);
+    if (!c.wait) c.t += c.v * (signal ? 0.55 : 1) * dt; // перед поворотом притормаживает
     if (c.t >= len) {
-      const next = b.out.filter(n => n !== c.from);
-      if (!next.length) { spawn(c); continue; }
-      c.t -= len; c.from = c.to; c.to = pick(next);
+      if (!c.plan.length) { spawn(c); continue; }
+      c.t -= len; c.from = c.to; c.to = c.plan.shift();
       a = b; b = nodes.get(c.to); len = gap(a.p, b.p) || 1;
     }
     const ux = (b.p[0]-a.p[0]) / len, uy = (b.p[1]-a.p[1]) / len, t = Math.min(c.t, len);
     const p = [a.p[0] + ux*t + uy*5, a.p[1] + uy*t - ux*5]; // правая полоса
     c.m.setLatLng(ll(p));
-    c.m.getElement().firstChild.style.transform = `rotate(${Math.atan2(ux, uy)}rad)`;
+    const icon = c.m.getElement().firstChild;
+    icon.classList.toggle('left', signal === 'left');
+    icon.classList.toggle('right', signal === 'right');
+    icon.classList.toggle('stop', !!signal || c.wait > 0);
+    icon.style.transform = `rotate(${Math.atan2(ux, uy)}rad)`;
     const d = gap(p, me);
     if (d > 450) spawn(c);
     const ahead = (me[0]-p[0])*ux + (me[1]-p[1])*uy;
@@ -212,7 +252,7 @@ function traffic(dt) {
     if (ahead > 8 && ahead < 22 && side < 4) c.wait = Math.max(c.wait, 0.2);
     else if (Math.abs(ahead) < 8 && side < 3.5 && !c.wait) { // авария
       c.wait = 2; speed = -speed * 0.4;
-      time += 3;
+      time += 3; beep(80, 0.35, 'sawtooth');
       if (job?.riding) { job.crashes++; toast('Пассажир: «Осторожнее!»'); }
       tg?.HapticFeedback?.impactOccurred('heavy');
     }
@@ -295,7 +335,7 @@ function toast(text) {
 }
 const showMoney = () => $('money').textContent = money + ' ₽';
 function goal() {
-  if (mode === 'addr') return dest;
+  if (mode === 'addr' || mode === 'pizza') return dest;
   if (mode === 'taxi') return job.riding ? job.to : job.from;
   return places[target];
 }
@@ -304,7 +344,7 @@ function setGoal() {
   routeAge = 9; line.setLatLngs([]);
   if (!g) return;
   star.setLatLng(g.slice(1));
-  star.getElement().textContent = mode === 'taxi' ? (job.riding ? '🏁' : '🙋') : mode === 'addr' ? '📍' : '⭐';
+  star.getElement().textContent = mode === 'taxi' ? (job.riding ? '🏁' : '🙋') : mode === 'addr' ? '📍' : mode === 'pizza' ? '🍕' : '⭐';
 }
 function newJob() {
   const me = xy(pos);
@@ -315,6 +355,14 @@ function newJob() {
   mode = 'taxi'; setGoal();
 }
 function arrived() {
+  beep(880); setTimeout(() => beep(1200), 150);
+  if (mode === 'pizza') {
+    const sum = clock <= dest.until ? 250 : 50;
+    wallet(sum); mode = 'stars';
+    toast(sum > 50 ? `Пицца горячая! +${sum} ₽` : `Пицца остыла: +${sum} ₽`);
+    if (target >= places.length) reset(); else setGoal();
+    return;
+  }
   if (mode === 'addr') { mode = 'stars'; toast('Вы приехали по адресу.'); if (target >= places.length) reset(); else setGoal(); return; }
   if (!job.riding) {
     Object.assign(job, {riding: true, time: 0, crashes: 0, length: gap(xy(job.from.slice(1)), xy(job.to.slice(1)))});
@@ -378,6 +426,120 @@ $('find').onclick = findAddress;
 $('addr').onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') findAddress(); };
 showMoney();
 
+// гараж, топливо, погода, звуки, светофоры, камеры, погоня
+const cars = [
+  {id:'std', name:'Стандарт', price:0, color:'#d62839', power:30, max:45},
+  {id:'taxi', name:'Жёлтое такси', price:1500, color:'#f7c600', power:34, max:48},
+  {id:'sport', name:'Спорткар', price:5000, color:'#1565d8', power:42, max:58},
+  {id:'race', name:'Гоночный', price:12000, color:'#222831', power:55, max:70}
+];
+const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch (e) { return d; } };
+const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
+let owned = load('owned', ['std']), ride = cars.find(c => c.id === load('ride', 'std')) || cars[0];
+let fuel = 100, weather = 0, sound = true, ac, motor, vol, clock = 0, cop = null, odo = 0, trail = [], last2, stations = [], cams = [];
+const lights = new Map(), cooled = new Map();
+function beep(freq, len = 0.2, type = 'square') {
+  if (!ac || !sound) return;
+  const o = ac.createOscillator(), g = ac.createGain();
+  o.type = type; o.frequency.value = freq; g.gain.value = 0.12;
+  g.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + len);
+  o.connect(g).connect(ac.destination); o.start(); o.stop(ac.currentTime + len);
+}
+addEventListener('pointerdown', () => {
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  if (!ac && Ctx) {
+    ac = new Ctx(); motor = ac.createOscillator(); vol = ac.createGain();
+    motor.type = 'sawtooth'; vol.gain.value = 0; motor.connect(vol).connect(ac.destination); motor.start();
+  }
+  ac?.resume();
+});
+function wallet(sum) { money = Math.max(0, money + sum); showMoney(); save('money', money); }
+function paint() {
+  car.getElement()?.querySelectorAll('[fill]').forEach(e => {
+    e.dataset.f ??= e.getAttribute('fill');
+    if (['#d62839', '#b51d2e'].includes(e.dataset.f)) e.setAttribute('fill', ride.color);
+  });
+}
+const mark = (p, icon) => L.marker(ll(p), {icon: L.divIcon({className:'poi', iconSize:[28,28], html:icon})}).addTo(map);
+const spots = (n, icon) => Array.from({length:n}, () => { const p = nodes.get(pick(roadIds)).p; return {p, m: mark(p, icon)}; });
+function fine(sum, why) {
+  wallet(-sum); toast(`${why}: штраф ${sum} ₽`); beep(200, 0.5);
+  if (!cop && Math.random() < 0.4) { cop = {d: odo - 100, t: 0, m: mark(xy(pos), '🚓')}; toast('За вами погоня! Оторвитесь от ДПС.'); }
+}
+function endChase(caught) {
+  cop.m.remove(); cop = null;
+  wallet(caught ? -300 : 200);
+  toast(caught ? 'Вас догнали: минус 300 ₽' : 'Вы оторвались! Плюс 200 ₽');
+}
+function extras(dt) {
+  const me = xy(pos), v = Math.abs(speed);
+  clock += dt;
+  if (!stations.length) { stations = spots(6, '⛽'); cams = spots(8, '📷'); paint(); }
+  fuel = Math.max(0, fuel - v * dt / 80);
+  if (v < 8 && fuel < 95 && stations.some(s => gap(s.p, me) < 35)) {
+    const cost = Math.min(money, Math.round((100 - fuel) * 2));
+    fuel = 100; wallet(-cost); toast(`Полный бак: ${cost} ₽`); beep(700);
+  }
+  if (motor) { motor.frequency.value = 45 + v * 4; vol.gain.value = sound ? 0.02 + v / 2000 : 0; }
+  const ready = k => (cooled.get(k) || 0) < clock && cooled.set(k, clock + 12);
+  for (const s of signals) {
+    const d = gap(nodes.get(s).p, me);
+    let light = lights.get(s);
+    if (d > 250) { if (light) { light.m.remove(); lights.delete(s); } continue; }
+    const red = (clock + s % 20) % 20 < 8;
+    if (!light) lights.set(s, light = {m: mark(nodes.get(s).p, ''), red: null});
+    if (light.red !== red) { light.red = red; light.m.getElement().textContent = red ? '🔴' : '🟢'; }
+    if (red && d < 12 && v > 5 && ready(s)) fine(100, 'Проезд на красный');
+  }
+  for (const c of cams) if (v * 3.6 > 80 && gap(c.p, me) < 30 && ready(c)) fine(150, 'Камера: превышение 80 км/ч');
+  if (!last2 || gap(me, last2) > 3) {
+    if (last2) odo += Math.min(20, gap(me, last2));
+    last2 = me; trail.push({d: odo, p: me});
+    if (trail.length > 400) trail.shift();
+  }
+  if (cop) {
+    cop.t += dt; cop.d += 22 * dt;
+    cop.m.setLatLng(ll((trail.find(t => t.d >= cop.d) || {p: me}).p));
+    if (odo - cop.d < 8) endChase(true);
+    else if (odo - cop.d > 250 || cop.t > 40) endChase(false);
+  }
+  $('dash').textContent = `${Math.round(v * 3.6)} км/ч, бак ${Math.round(fuel)}%`;
+}
+function panel() {
+  $('panel').style.display = 'flex';
+  $('shop').innerHTML = '';
+  for (const c of cars) {
+    const b = document.createElement('button');
+    b.textContent = `${c.name}: ${ride === c ? 'выбрана' : owned.includes(c.id) ? 'выбрать' : c.price + ' ₽'}`;
+    b.style.borderLeft = `14px solid ${c.color}`;
+    b.onclick = () => {
+      if (!owned.includes(c.id)) {
+        if (money < c.price) { b.textContent = `Не хватает ${c.price - money} ₽`; return; }
+        wallet(-c.price); owned.push(c.id); save('owned', owned);
+      }
+      ride = c; save('ride', c.id); paint(); panel();
+    };
+    $('shop').append(b);
+  }
+}
+$('more').onclick = panel;
+$('close').onclick = () => $('panel').style.display = 'none';
+$('horn').onclick = () => { beep(420, 0.4); beep(330, 0.4); };
+$('mute').onclick = () => { sound = !sound; $('mute').textContent = sound ? 'Звук: вкл' : 'Звук: выкл'; };
+$('weather').onclick = () => {
+  weather = (weather + 1) % 3;
+  document.body.dataset.w = weather;
+  $('weather').textContent = 'Погода: ' + ['день', 'ночь', 'зима'][weather];
+};
+$('pizza').onclick = () => {
+  const me = xy(pos), near = roadIds.filter(id => { const d = gap(nodes.get(id).p, me); return d > 400 && d < 900; });
+  const id = pick(near.length ? near : roadIds), left = gap(nodes.get(id).p, me) / 10 + 25;
+  dest = ['Доставить пиццу', ...ll(nodes.get(id).p)];
+  mode = 'pizza'; job = null; dest.until = clock + left; $('taxi').textContent = '🚕 Такси';
+  setGoal(); $('panel').style.display = 'none'; $('win').style.display = 'none';
+  toast(`Пицца остынет через ${Math.round(left)} с!`);
+};
+
 function reset() {
   mode = 'stars'; job = null; $('taxi').textContent = '🚕 Такси';
   if (star.getElement()) star.getElement().textContent = '⭐';
@@ -402,11 +564,11 @@ function frame(now) {
   if (mode !== 'stars' || target < places.length) {
     time += dt;
     // скорость в метрах в секунду (аркадная)
-    speed += ((keys.up ? 30 : 0) - (keys.down ? 50 : 0)) * dt;
-    if (!keys.up && !keys.down) speed *= Math.pow(0.35, dt);
-    speed = Math.max(-12, Math.min(45, speed));
+    speed += ((keys.up ? (fuel > 0 ? ride.power : 6) : 0) - (keys.down ? (weather === 2 ? 20 : 50) : 0)) * dt;
+    if (!keys.up && !keys.down) speed *= Math.pow(weather === 2 ? 0.75 : 0.35, dt);
+    speed = Math.max(-12, Math.min(fuel > 0 ? ride.max : 5, speed));
     const turn = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
-    heading += turn * 130 * dt * Math.max(-1, Math.min(1, speed / 10));
+    heading += turn * (weather === 2 ? 95 : 130) * dt * Math.max(-1, Math.min(1, speed / 10));
     const rad = heading * Math.PI / 180;
     const mLng = 111320 * Math.cos(pos[0] * Math.PI / 180);
     pos[0] += Math.cos(rad) * speed * dt / 111320;
@@ -427,6 +589,7 @@ function frame(now) {
       }
     }
     traffic(dt);
+    extras(dt);
     routeAge += dt;
     if (routeAge > (routeLen > 4000 ? 4 : 1)) {
       routeAge = 0;
@@ -444,7 +607,7 @@ function frame(now) {
     $('info').textContent = `${Math.round(routeLen || dist)} м${status}`;
 
     if (mode !== 'stars') {
-      if (dist < 30 && (mode === 'addr' || Math.abs(speed) < 5)) { tg?.HapticFeedback?.notificationOccurred('success'); arrived(); }
+      if (dist < 30 && (mode !== 'taxi' || Math.abs(speed) < 5)) { tg?.HapticFeedback?.notificationOccurred('success'); arrived(); }
     } else if (dist < 45) {
       tg?.HapticFeedback?.notificationOccurred('success');
       target++;
