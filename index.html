@@ -45,6 +45,7 @@ body:not(.open) .player{display:none!important}
 #panel{position:fixed;inset:0;z-index:2500;background:#0d4f8bf5;display:none;flex-direction:column;justify-content:center;gap:10px;padding:24px;overflow:auto}
 #panel button{border:0;border-radius:10px;padding:13px;font:600 16px system-ui;background:#fff;color:#000}
 [data-w="1"] .leaflet-tile-pane{filter:brightness(.4) saturate(.6)}
+[data-w="1"] .leaflet-world-pane{filter:brightness(.55)}
 [data-w="2"] .leaflet-tile-pane{filter:saturate(.15) brightness(1.15)}
 [data-w]:after{content:"";position:fixed;inset:0;z-index:900;pointer-events:none}
 [data-w="1"]:after{background:radial-gradient(circle at 50% 50%,#fff3 0,#0000 30%,#0008 70%)}
@@ -54,6 +55,8 @@ body:not(.open) .player{display:none!important}
 .npc.left .l,.npc.right .r{display:inline;animation:blink .6s steps(1) infinite}
 .npc.stop .s{display:inline}
 @keyframes blink{50%{opacity:0}}
+#tutor{position:fixed;inset:0;z-index:2800;background:#0d4f8bf2;display:none;flex-direction:column;align-items:center;justify-content:center;gap:24px;padding:32px;text-align:center;font-size:19px}
+#ok{border:0;border-radius:12px;padding:14px 36px;font:600 18px system-ui;background:#ffd23f}
 </style>
 </head>
 <body>
@@ -64,7 +67,8 @@ body:not(.open) .player{display:none!important}
 <div class="player"><label aria-label="Добавить музыку">＋♫<input id="files" type="file" accept="audio/*,.mp3,.m4a" multiple hidden></label><div id="track">Добавьте свою музыку</div><button id="prev" aria-label="Назад">⏮</button><button id="play" aria-label="Играть или пауза">▶</button><button id="next" aria-label="Дальше">⏭</button></div>
 <div class="menu"><button id="more">☰ Ещё</button><button id="horn" aria-label="Гудок">📣</button><button id="music" aria-label="Плеер" aria-expanded="false">🎵</button><button id="taxi">🚕 Такси</button><div id="money"></div><input id="addr" placeholder="Улица и дом" enterkeyhint="search"><button id="find" aria-label="Проложить маршрут">🔍</button><div id="toast"></div></div>
 <div id="dash"></div>
-<div id="panel"><div>Гараж</div><div id="shop" style="display:contents"></div><button id="pizza">🍕 Доставка пиццы</button><button id="weather">Погода: день</button><button id="mute">Звук: вкл</button><button id="close">Вернуться в игру</button></div>
+<div id="tutor"><div id="lesson"></div><button id="ok"></button></div>
+<div id="panel"><div id="tasks"></div><div>Гараж</div><div id="shop" style="display:contents"></div><button id="pizza">🍕 Доставка пиццы</button><button id="layer"></button><button id="weather">Погода: день</button><button id="mute">Звук: вкл</button><button id="again-tutor">Показать обучение</button><button id="close">Вернуться в игру</button></div>
 <div id="load">Загружаю дороги Самары…</div>
 <div id="win"><div id="result"></div><button id="again">Ехать ещё раз</button></div>
 <script>
@@ -83,7 +87,7 @@ const places = [
 const start = [53.1950, 50.1040];
 
 const map = L.map('map', {zoomControl:false, dragging:false, touchZoom:false, doubleClickZoom:false, scrollWheelZoom:false, keyboard:false, zoomSnap:0}).setView(start, 18);
-L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:19, keepBuffer:4, attribution:'© OpenStreetMap'}).addTo(map);
+const streets = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:19, keepBuffer:4, attribution:'© OpenStreetMap'}).addTo(map);
 map.attributionControl.setPrefix(false);
 
 const car = L.marker(start, {zIndexOffset:500, icon:L.divIcon({className:'', iconSize:[22,40], html:
@@ -360,6 +364,7 @@ function arrived() {
     const sum = clock <= dest.until ? 250 : 50;
     wallet(sum); mode = 'stars';
     toast(sum > 50 ? `Пицца горячая! +${sum} ₽` : `Пицца остыла: +${sum} ₽`);
+    if (sum > 50) progress('pizza');
     if (target >= places.length) reset(); else setGoal();
     return;
   }
@@ -374,8 +379,10 @@ function arrived() {
   const pay = Math.max(50, Math.round(100 + job.length * 0.15 + bonus - job.crashes * job.man.fine));
   money += pay; showMoney();
   try { localStorage.setItem('money', money); } catch (e) {}
+  const clean = !job.crashes;
   newJob();
   toast(`Заработано ${pay} ₽${bonus ? ' с чаевыми за скорость' : ''}. Новый заказ!`);
+  progress('taxi'); if (clean) progress('clean');
 }
 $('taxi').onclick = () => {
   if (mode === 'taxi') {
@@ -436,8 +443,45 @@ const cars = [
 const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch (e) { return d; } };
 const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
 let owned = load('owned', ['std']), ride = cars.find(c => c.id === load('ride', 'std')) || cars[0];
-let fuel = 100, weather = 0, sound = true, ac, motor, vol, clock = 0, cop = null, odo = 0, trail = [], last2, stations = [], cams = [];
+let fuel = 100, weather = 0, sound = true, ac, motor, clock = 0, cop = null, odo = 0, trail = [], last2, stations = [], cams = [];
 const lights = new Map(), cooled = new Map();
+// мотор: два тона, выхлопной шум и фильтр, который открывается под газом
+function buildMotor() {
+  const out = ac.createGain(), filter = ac.createBiquadFilter(), pulse = ac.createGain(), drive = ac.createWaveShaper();
+  out.gain.value = 0; filter.type = 'lowpass'; filter.Q.value = 3;
+  drive.curve = Float32Array.from({length:256}, (_, i) => Math.tanh((i / 128 - 1) * 3));
+  pulse.connect(drive).connect(filter).connect(out).connect(ac.destination);
+  const osc = (type, level) => {
+    const o = ac.createOscillator(), g = ac.createGain();
+    o.type = type; g.gain.value = level; o.connect(g).connect(pulse); o.start();
+    return o;
+  };
+  const low = osc('sawtooth', 0.5), sub = osc('square', 0.35), high = osc('triangle', 0.25);
+  const lfo = ac.createOscillator(), depth = ac.createGain();
+  depth.gain.value = 0.35; lfo.connect(depth).connect(pulse.gain); lfo.start();
+  const buffer = ac.createBuffer(1, ac.sampleRate, ac.sampleRate), data = buffer.getChannelData(0);
+  for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+  const noise = ac.createBufferSource(), band = ac.createBiquadFilter(), hiss = ac.createGain();
+  noise.buffer = buffer; noise.loop = true; band.type = 'bandpass'; band.frequency.value = 180; hiss.gain.value = 0;
+  noise.connect(band).connect(hiss).connect(pulse); noise.start();
+  return {out, filter, low, sub, high, lfo, hiss, rpm: 0, gear: 0};
+}
+function runMotor(v, gas, dt) {
+  const tops = [9, 17, 26, 38, 72]; // скорость переключения передач, м/с
+  const gear = tops.findIndex(t => v < t), g = gear < 0 ? 4 : gear, from = g ? tops[g-1] : 0;
+  let want = (g ? 0.45 : 0) + (v - from) / (tops[g] - from) * (g ? 0.55 : 1);
+  if (gas && v < 2) want = Math.max(want, 0.45); // перегазовка с места
+  const shifted = g !== motor.gear; motor.gear = g;
+  motor.rpm += (want - motor.rpm) * Math.min(1, dt * (gas ? 6 : 3));
+  const f = 38 + motor.rpm * 105, t = ac.currentTime;
+  const set = (p, x, k = 0.05) => p.setTargetAtTime(x, t, k);
+  set(motor.low.frequency, f); set(motor.sub.frequency, f / 2); set(motor.high.frequency, f * 2.01);
+  set(motor.lfo.frequency, f / 4);
+  set(motor.filter.frequency, 250 + motor.rpm * 600 + (gas ? 900 : 0), 0.1);
+  set(motor.hiss.gain, gas ? 0.5 : 0.12, 0.1);
+  set(motor.out.gain, !sound ? 0 : (gas ? 0.16 : 0.07) * (shifted ? 0.4 : 1), shifted ? 0.01 : 0.08);
+}
+addEventListener('visibilitychange', () => document.hidden ? ac?.suspend() : ac?.resume());
 function beep(freq, len = 0.2, type = 'square') {
   if (!ac || !sound) return;
   const o = ac.createOscillator(), g = ac.createGain();
@@ -448,8 +492,7 @@ function beep(freq, len = 0.2, type = 'square') {
 addEventListener('pointerdown', () => {
   const Ctx = window.AudioContext || window.webkitAudioContext;
   if (!ac && Ctx) {
-    ac = new Ctx(); motor = ac.createOscillator(); vol = ac.createGain();
-    motor.type = 'sawtooth'; vol.gain.value = 0; motor.connect(vol).connect(ac.destination); motor.start();
+    ac = new Ctx(); motor = buildMotor();
   }
   ac?.resume();
 });
@@ -480,7 +523,7 @@ function extras(dt) {
     const cost = Math.min(money, Math.round((100 - fuel) * 2));
     fuel = 100; wallet(-cost); toast(`Полный бак: ${cost} ₽`); beep(700);
   }
-  if (motor) { motor.frequency.value = 45 + v * 4; vol.gain.value = sound ? 0.02 + v / 2000 : 0; }
+  if (motor) runMotor(v, keys.up && fuel > 0, dt);
   const ready = k => (cooled.get(k) || 0) < clock && cooled.set(k, clock + 12);
   for (const s of signals) {
     const d = gap(nodes.get(s).p, me);
@@ -493,7 +536,7 @@ function extras(dt) {
   }
   for (const c of cams) if (v * 3.6 > 80 && gap(c.p, me) < 30 && ready(c)) fine(150, 'Камера: превышение 80 км/ч');
   if (!last2 || gap(me, last2) > 3) {
-    if (last2) odo += Math.min(20, gap(me, last2));
+    if (last2) { const m = Math.min(20, gap(me, last2)); odo += m; progress('km', m); }
     last2 = me; trail.push({d: odo, p: me});
     if (trail.length > 400) trail.shift();
   }
@@ -507,6 +550,8 @@ function extras(dt) {
 }
 function panel() {
   $('panel').style.display = 'flex';
+  $('panel').style.justifyContent = 'flex-start';
+  showTasks();
   $('shop').innerHTML = '';
   for (const c of cars) {
     const b = document.createElement('button');
@@ -539,6 +584,119 @@ $('pizza').onclick = () => {
   setGoal(); $('panel').style.display = 'none'; $('win').style.display = 'none';
   toast(`Пицца остынет через ${Math.round(left)} с!`);
 };
+
+// задания на день
+const pool3 = [
+  {id:'clean', name:'Заказы такси без аварий', need:3, prize:1000},
+  {id:'taxi', name:'Любые заказы такси', need:5, prize:800},
+  {id:'pizza', name:'Горячие пиццы', need:3, prize:700},
+  {id:'star', name:'Собрать звёзды', need:4, prize:400},
+  {id:'km', name:'Проехать метров', need:5000, prize:500}
+];
+let daily;
+function today() {
+  const day = new Date().toLocaleDateString('sv');
+  if (daily?.day !== day) {
+    daily = load('daily', null);
+    if (daily?.day !== day) daily = {day, done:{}};
+  }
+  const n = Math.round(Date.parse(day) / 86400000);
+  return [0, 1, 2].map(i => pool3[(n + i) % pool3.length]);
+}
+function progress(id, add = 1) {
+  const task = today().find(t => t.id === id);
+  if (!task) return;
+  const was = daily.done[id] || 0;
+  if (was >= task.need) return;
+  daily.done[id] = was + add;
+  if (daily.done[id] >= task.need) { wallet(task.prize); toast(`Задание выполнено: +${task.prize} ₽`); beep(1000, 0.4); }
+  if (id !== 'km' || Math.floor(was / 100) !== Math.floor(daily.done[id] / 100)) save('daily', daily);
+}
+function showTasks() {
+  $('tasks').innerHTML = 'Задания на сегодня<br>' + today().map(t => {
+    const n = Math.min(t.need, Math.floor(daily.done[t.id] || 0));
+    return `<small>${n >= t.need ? '✅' : '⬜'} ${t.name}: ${n} из ${t.need}, награда ${t.prize} ₽</small>`;
+  }).join('<br>');
+}
+// обучение
+const steps = [
+  'Слева поворот, справа газ и тормоз. Ехать можно только по дорогам. Фиолетовая линия ведёт к цели.',
+  'Кнопка «🚕 Такси» включает заказы. Притормозите у пассажира, потом везите его по линии.',
+  'Следите за баком, светофорами и камерами. Гараж, пицца и задания на день прячутся под «☰ Ещё».'
+];
+let step = 0;
+function showStep() { $('lesson').textContent = steps[step]; $('ok').textContent = step < 2 ? 'Дальше' : 'Поехали!'; }
+$('ok').onclick = () => {
+  if (++step < steps.length) return showStep();
+  $('tutor').style.display = 'none'; save('seen', 1); reset();
+};
+$('again-tutor').onclick = () => { step = 0; showStep(); $('panel').style.display = 'none'; $('tutor').style.display = 'flex'; };
+if (!load('seen', 0)) { showStep(); $('tutor').style.display = 'flex'; }
+
+// объёмный мир: асфальт там, где можно ехать, и дома с высотой
+map.createPane('world').style.zIndex = 350;
+const world = document.createElement('canvas');
+map.getPane('world').appendChild(world);
+let houses = [], housesAt = null, housesBusy = 0;
+async function loadHouses(me) {
+  housesBusy = Date.now() + 20000;
+  const q = `[out:json][timeout:20];way["building"](around:450,${pos[0].toFixed(5)},${pos[1].toFixed(5)});out tags geom;`;
+  for (const server of ['https://maps.mail.ru/osm/tools/overpass/api/interpreter', 'https://overpass-api.de/api/interpreter']) {
+    try {
+      const data = await (await fetch(server + '?data=' + encodeURIComponent(q))).json();
+      houses = data.elements.filter(e => e.geometry).map(e => {
+        const pts = e.geometry.map(g => xy([g.lat, g.lon]));
+        return {pts, mid: pts[0], h: Math.min(60, parseFloat(e.tags?.height) || (parseInt(e.tags?.['building:levels']) || 3) * 3.2)};
+      });
+      housesAt = me;
+      return;
+    } catch (e) {}
+  }
+}
+function drawWorld() {
+  const me = xy(pos);
+  if (Date.now() > housesBusy && (!housesAt || gap(me, housesAt) > 150)) loadHouses(me);
+  const size = map.getSize(), c = map.latLngToContainerPoint(pos), q = map.latLngToContainerPoint([pos[0] + 0.001, pos[1] + 0.001]);
+  const kx = (q.x - c.x) / (0.001 * KX), ky = (c.y - q.y) / (0.001 * K);
+  if (world.width !== size.x || world.height !== size.y) { world.width = size.x; world.height = size.y; }
+  L.DomUtil.setPosition(world, map.containerPointToLayerPoint([0, 0]));
+  const g = world.getContext('2d'), px = p => [c.x + (p[0] - me[0]) * kx, c.y - (p[1] - me[1]) * ky];
+  g.clearRect(0, 0, size.x, size.y);
+  const near = new Set(), cx = Math.floor(me[0] / CELL), cy = Math.floor(me[1] / CELL);
+  for (let i = -5; i <= 5; i++) for (let j = -7; j <= 7; j++)
+    for (const seg of grid.get((cx+i) + ',' + (cy+j)) || []) near.add(seg);
+  g.lineCap = 'round';
+  g.globalAlpha = satellite ? 0.4 : 1;
+  for (const [color, width] of [['#f5f5f5', 27], ['#59616b', 24]]) {
+    g.strokeStyle = color; g.lineWidth = width * kx; g.beginPath();
+    for (const [a, b] of near) { g.moveTo(...px(a)); g.lineTo(...px(b)); }
+    g.stroke();
+  }
+  const shape = (points, color) => {
+    g.beginPath(); points.forEach((p, i) => i ? g.lineTo(...p) : g.moveTo(...p)); g.closePath();
+    g.fillStyle = color; g.fill();
+  };
+  g.lineWidth = 1; g.strokeStyle = '#7a5c48';
+  g.globalAlpha = satellite ? 0.55 : 1;
+  for (const house of houses.filter(h => gap(h.mid, me) < 300).sort((a, b) => gap(b.mid, me) - gap(a.mid, me))) {
+    const base = house.pts.map(px), lift = 1 + house.h / 180;
+    const roof = base.map(p => [c.x + (p[0] - c.x) * lift, c.y + (p[1] - c.y) * lift]);
+    for (let i = 1; i < base.length; i++)
+      shape([base[i-1], base[i], roof[i], roof[i-1]], Math.abs(base[i][0] - base[i-1][0]) > Math.abs(base[i][1] - base[i-1][1]) ? '#b98f73' : '#9c745c');
+    shape(roof, '#e3c4a4'); g.stroke();
+  }
+}
+
+// обычная карта или спутник
+const imagery = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {maxNativeZoom:18, maxZoom:19, attribution:'Снимки © Esri, Maxar, Earthstar Geographics'});
+let satellite = load('satellite', false);
+function applyLayer() {
+  map.removeLayer(satellite ? streets : imagery);
+  (satellite ? imagery : streets).addTo(map);
+  $('layer').textContent = 'Карта: ' + (satellite ? 'спутник' : 'обычная');
+}
+$('layer').onclick = () => { satellite = !satellite; save('satellite', satellite); applyLayer(); };
+applyLayer();
 
 function reset() {
   mode = 'stars'; job = null; $('taxi').textContent = '🚕 Такси';
@@ -610,7 +768,7 @@ function frame(now) {
       if (dist < 30 && (mode !== 'taxi' || Math.abs(speed) < 5)) { tg?.HapticFeedback?.notificationOccurred('success'); arrived(); }
     } else if (dist < 45) {
       tg?.HapticFeedback?.notificationOccurred('success');
-      target++;
+      target++; progress('star');
       if (target < places.length) setGoal();
       else {
         line.setLatLngs([]);
@@ -621,6 +779,7 @@ function frame(now) {
   }
   car.setLatLng(pos);
   map.setView(pos, 18, {animate:false});
+  drawWorld();
   $('car').style.transform = `rotate(${heading}deg)`;
   requestAnimationFrame(frame);
 }
