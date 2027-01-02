@@ -60,6 +60,7 @@ body:not(.open) .player{display:none!important}
 #tutor{position:fixed;inset:0;z-index:2800;background:#0d4f8bf2;display:none;flex-direction:column;align-items:center;justify-content:center;gap:24px;padding:32px;text-align:center;font-size:19px}
 #ok{border:0;border-radius:12px;padding:14px 36px;font:600 18px system-ui;background:#ffd23f}
 #sos{display:none;position:fixed;right:16px;bottom:calc(190px + env(safe-area-inset-bottom));z-index:1000;border:0;border-radius:10px;padding:10px 12px;font:600 15px system-ui;background:#ffd23f}
+#mini{position:fixed;right:10px;top:38%;width:104px;height:104px;z-index:1000;border-radius:50%;background:#1c2430dd;border:2px solid #fff;pointer-events:none}
 </style>
 </head>
 <body>
@@ -69,10 +70,11 @@ body:not(.open) .player{display:none!important}
 <div class="pad pedals" style="right:10px"><button data-k="down" aria-label="Тормоз и назад">Тормоз</button><button data-k="up" aria-label="Газ">Газ</button></div>
 <div class="player"><label aria-label="Добавить музыку">＋♫<input id="files" type="file" accept="audio/*,.mp3,.m4a" multiple hidden></label><div id="track">Добавьте свою музыку</div><button id="radio" aria-label="Радио">📻</button><button id="prev" aria-label="Назад">⏮</button><button id="play" aria-label="Играть или пауза">▶</button><button id="next" aria-label="Дальше">⏭</button></div>
 <div class="menu"><button id="more">☰ Ещё</button><button id="horn" aria-label="Гудок">📣</button><button id="music" aria-label="Плеер" aria-expanded="false">🎵</button><button id="taxi">🚕 Такси</button><div id="money"></div><input id="addr" placeholder="Улица и дом" enterkeyhint="search"><button id="find" aria-label="Проложить маршрут">🔍</button><div id="toast"></div></div>
+<canvas id="mini" width="120" height="120"></canvas>
 <div id="dash"></div>
 <button id="sos">🆘 Подвезти топливо</button>
 <div id="tutor"><div id="lesson"></div><button id="ok"></button></div>
-<div id="panel"><div id="tasks"></div><div>Гараж</div><div id="shop" style="display:contents"></div><button id="pizza">🍕 Доставка пиццы</button><button id="grade"></button><button id="random">🎲 Случайное место</button><button id="free"></button><button id="layer"></button><button id="weather">Погода: день</button><button id="mute">Звук: вкл</button><button id="again-tutor">Показать обучение</button><button id="close">Вернуться в игру</button></div>
+<div id="panel"><div id="tasks"></div><div>Гараж</div><div id="shop" style="display:contents"></div><button id="pizza">🍕 Доставка пиццы</button><button id="grade"></button><button id="random">🎲 Случайное место</button><button id="free"></button><button id="share">📨 Похвастаться друзьям</button><button id="layer"></button><button id="weather">Погода: день</button><button id="mute">Звук: вкл</button><button id="again-tutor">Показать обучение</button><button id="close">Вернуться в игру</button></div>
 <div id="load">Загружаю дороги Самары…</div>
 <div id="win"><div id="result"></div><button id="again">Ехать ещё раз</button></div>
 <script>
@@ -245,6 +247,16 @@ function traffic(dt) {
     let a = nodes.get(c.from), b = nodes.get(c.to), len = gap(a.p, b.p) || 1;
     c.wait = Math.max(0, c.wait - dt);
     const signal = lookAhead(c);
+    // красный свет и машина впереди
+    const u = [(b.p[0]-a.p[0]) / len, (b.p[1]-a.p[1]) / len], here = [a.p[0] + u[0]*c.t, a.p[1] + u[1]*c.t];
+    const red = signals.has(c.to) && (clock + c.to % 20) % 20 < 8 && len - c.t < 14 && len - c.t > 3;
+    const queued = npcs.some(o => {
+      if (o === c || !o.here) return false;
+      const dx = o.here[0] - here[0], dy = o.here[1] - here[1], front = dx*u[0] + dy*u[1];
+      return front > 0 && front < 12 && Math.abs(dx*u[1] - dy*u[0]) < 3 && o.u[0]*u[0] + o.u[1]*u[1] > 0.7;
+    });
+    c.here = here; c.u = u;
+    if (red || queued) c.wait = Math.max(c.wait, 0.2);
     if (!c.wait) c.t += c.v * (signal ? 0.55 : 1) * dt; // перед поворотом притормаживает
     if (c.t >= len) {
       if (!c.plan.length) { spawn(c); continue; }
@@ -264,7 +276,8 @@ function traffic(dt) {
     const ahead = (me[0]-p[0])*ux + (me[1]-p[1])*uy;
     const side = Math.abs((me[0]-p[0])*uy - (me[1]-p[1])*ux);
     if (ahead > 8 && ahead < 22 && side < 4) c.wait = Math.max(c.wait, 0.2);
-    else if (Math.abs(ahead) < 8 && side < 3.5 && !c.wait) { // авария
+    else if (Math.abs(ahead) < 8 && side < 3.5 && !(c.crash > clock) && Math.abs(speed) > 2) { // авария
+      c.crash = clock + 3;
       c.wait = 2; speed = -speed * 0.4;
       time += 3; beep(80, 0.35, 'sawtooth');
       if (job?.riding) { job.crashes++; toast('Пассажир: «Осторожнее!»'); }
@@ -498,7 +511,7 @@ const grades = [{name:'АИ-92', price:66.3, boost:0.95}, {name:'АИ-95', price
 let grade = load('grade', 1), savedAt = 0;
 const showGrade = () => $('grade').textContent = `Топливо: ${grades[grade].name}, ${grades[grade].price.toFixed(2).replace('.', ',')} ₽/л`;
 function buy(litres) {
-  const {price, name} = grades[grade], tank = specs[ride.id][0];
+  const {price, name} = grades[grade], tank = tankSize();
   const got = Math.min(litres, money / price), cost = Math.round(got * price);
   fuel = Math.min(100, fuel + got / tank * 100); wallet(-cost); save('fuel', fuel);
   return [got, `${name}: ${got.toFixed(1)} л за ${cost} ₽`];
@@ -539,7 +552,7 @@ function extras(dt) {
   const me = xy(pos), v = Math.abs(speed);
   clock += dt;
   if (!stations.length) { stations = spots(25, '⛽'); cams = spots(8, '📷'); paint(); }
-  const [tank, per100] = specs[ride.id];
+  const tank = tankSize(), per100 = specs[ride.id][1];
   const burn = v * dt / 1000 * per100 / 100 * (1 + Math.max(0, v * 3.6 - 90) / 150) * (weather === 2 ? 1.1 : 1) + 0.8 * dt / 3600;
   fuel = Math.max(0, fuel - burn / tank * 100);
   if (clock - savedAt > 3) { savedAt = clock; save('fuel', fuel); save('at', [...pos, heading]); }
@@ -576,7 +589,7 @@ function extras(dt) {
 // экстренная заправка: 10 л и 200 ₽ за доставку; без денег привезут 5 л бесплатно
 $('sos').onclick = () => {
   if (money < 200 + grades[grade].price) {
-    fuel = Math.min(100, fuel + 500 / specs[ride.id][0]); save('fuel', fuel); toast('Выручили: 5 л бесплатно');
+    fuel = Math.min(100, fuel + 500 / tankSize()); save('fuel', fuel); toast('Выручили: 5 л бесплатно');
   } else { wallet(-200); toast(buy(10)[1] + ', доставка 200 ₽'); }
   beep(700); $('sos').style.display = 'none';
 };
@@ -600,6 +613,7 @@ function panel() {
     };
     $('shop').append(b);
   }
+  tuning();
 }
 $('more').onclick = panel;
 $('close').onclick = () => $('panel').style.display = 'none';
@@ -790,6 +804,91 @@ $('radio').onclick = () => {
 };
 audio.addEventListener('play', stopRadio);
 
+// вода: смотрим цвет карты под машиной (мосты нарисованы другим цветом)
+const waterTiles = new Map();
+function inWater(m) {
+  const [lat, lng] = ll(m), n = 2 ** 17, rad = lat * Math.PI / 180;
+  const x = (lng + 180) / 360 * n, y = (1 - Math.asinh(Math.tan(rad)) / Math.PI) / 2 * n;
+  const key = Math.floor(x) + '/' + Math.floor(y);
+  let tile = waterTiles.get(key);
+  if (!tile) {
+    waterTiles.set(key, tile = {});
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      const c = document.createElement('canvas'); c.width = c.height = 256;
+      const g = c.getContext('2d', {willReadFrequently:true}); g.drawImage(img, 0, 0); tile.g = g;
+    };
+    img.src = `https://tile.openstreetmap.org/17/${key}.png`;
+  }
+  if (!tile.g) return false;
+  const d = tile.g.getImageData(Math.floor((x % 1) * 256), Math.floor((y % 1) * 256), 1, 1).data;
+  return Math.abs(d[0] - 170) + Math.abs(d[1] - 211) + Math.abs(d[2] - 223) < 12;
+}
+// тюнинг
+const tune = load('tune', {engine:0, brakes:0, tank:0});
+const tankSize = () => specs[ride.id][0] * (1 + 0.15 * tune.tank);
+function tuning() {
+  for (const [key, name] of [['engine','Двигатель'], ['brakes','Тормоза'], ['tank','Бак']]) {
+    const b = document.createElement('button'), price = 1000 * (tune[key] + 1);
+    b.textContent = `🔧 ${name} ${tune[key]}/3${tune[key] < 3 ? `: улучшить за ${price} ₽` : ''}`;
+    b.onclick = () => {
+      if (tune[key] >= 3) return;
+      if (money < price) { b.textContent = `Не хватает ${price - money} ₽`; return; }
+      const old = tankSize();
+      wallet(-price); tune[key]++; save('tune', tune);
+      fuel *= old / tankSize(); panel();
+    };
+    $('shop').append(b);
+  }
+}
+// новогоднее событие: с 20 декабря по 14 января
+const now0 = new Date(), holiday = (now0.getMonth() === 0 && now0.getDate() <= 14) || (now0.getMonth() === 11 && now0.getDate() >= 20);
+let gifts = [], trees = false, miniAt = 0;
+function more(dt, before) {
+  const me = xy(pos), road = nearest(me);
+  if ((!road || road.d > 8) && inWater(me) && !inWater(before)) {
+    pos = ll(before); speed *= -0.3; toast('Впереди Волга, плавать машина не умеет!');
+  }
+  if (holiday) {
+    if (!trees) { trees = true; places.forEach(p => mark(xy(p.slice(1)), '🎄')); }
+    gifts = gifts.filter(gift => {
+      const d = gap(gift.p, me);
+      if (d < 15) { const sum = 100 + 50 * Math.floor(Math.random() * 9); wallet(sum); toast(`Новогодний подарок: +${sum} ₽`); beep(1300, 0.3); }
+      if (d < 15 || d > 900) { gift.m.remove(); return false; }
+      return true;
+    });
+    if (gifts.length < 8) {
+      const p = nodes.get(pick(roadIds)).p, d = gap(p, me);
+      if (d > 60 && d < 600) gifts.push({p, m: mark(p, '🎁')});
+    }
+  }
+  if (clock - miniAt > 0.25) { miniAt = clock; miniMap(me); }
+}
+function miniMap(me) {
+  const g = $('mini').getContext('2d'), k = 55 / 500;
+  const px = p => [60 + (p[0] - me[0]) * k, 60 - (p[1] - me[1]) * k];
+  g.clearRect(0, 0, 120, 120);
+  g.strokeStyle = '#aab4c2'; g.lineWidth = 1; g.beginPath();
+  const cx = Math.floor(me[0] / CELL), cy = Math.floor(me[1] / CELL);
+  for (let i = -9; i <= 9; i++) for (let j = -9; j <= 9; j++)
+    for (const [a, b] of grid.get((cx+i) + ',' + (cy+j)) || []) { g.moveTo(...px(a)); g.lineTo(...px(b)); }
+  g.stroke();
+  const dot = (p, color, r = 3) => {
+    const dx = p[0] - me[0], dy = p[1] - me[1], f = Math.min(1, 500 / (Math.hypot(dx, dy) || 1));
+    g.fillStyle = color; g.beginPath(); g.arc(...px([me[0] + dx*f, me[1] + dy*f]), r, 0, 7); g.fill();
+  };
+  stations.forEach(s => gap(s.p, me) < 500 && dot(s.p, '#35d07f'));
+  gifts.forEach(x => gap(x.p, me) < 500 && dot(x.p, '#ff5c8a'));
+  const t = goal(); if (t) dot(xy(t.slice(1)), '#ffd23f', 5);
+  if (cop) dot(xy([cop.m.getLatLng().lat, cop.m.getLatLng().lng]), '#3aa0ff', 5);
+  dot(me, '#ff3b30', 4);
+}
+$('share').onclick = () => {
+  const url = `https://t.me/share/url?url=${encodeURIComponent(location.href.split(/[?#]/)[0])}&text=${encodeURIComponent(`Мой заработок в такси по Самаре: ${money} ₽. Обгонишь?`)}`;
+  if (tg?.openTelegramLink) tg.openTelegramLink(url); else window.open(url);
+};
+
 function reset() {
   mode = 'stars'; job = null; $('taxi').textContent = '🚕 Такси';
   if (star.getElement()) star.getElement().textContent = '⭐';
@@ -814,9 +913,9 @@ function frame(now) {
   if (mode !== 'stars' || target < places.length) {
     time += dt;
     // скорость в метрах в секунду (аркадная)
-    speed += ((keys.up ? (fuel > 0 ? ride.power * grades[grade].boost : 6) : 0) - (keys.down ? (weather === 2 ? 20 : 50) : 0)) * dt;
+    speed += ((keys.up ? (fuel > 0 ? ride.power * grades[grade].boost * (1 + 0.08 * tune.engine) : 6) : 0) - (keys.down ? (weather === 2 ? 20 : 50) * (1 + 0.2 * tune.brakes) : 0)) * dt;
     if (!keys.up && !keys.down) speed *= Math.pow(weather === 2 ? 0.75 : 0.35, dt);
-    speed = Math.max(-12, Math.min(fuel > 0 ? ride.max : 5, speed));
+    speed = Math.max(-12, Math.min(fuel > 0 ? ride.max * (1 + 0.08 * tune.engine) : 5, speed));
     const turn = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
     heading += turn * (weather === 2 ? 95 : 130) * dt * Math.max(-1, Math.min(1, speed / 10));
     const before = xy(pos);
@@ -844,6 +943,7 @@ function frame(now) {
     }
     traffic(dt);
     extras(dt);
+    more(dt, before);
     routeAge += dt;
     if (routeAge > (routeLen > 4000 ? 4 : 1)) {
       routeAge = 0;
