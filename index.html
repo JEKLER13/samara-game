@@ -67,12 +67,12 @@ body:not(.open) .player{display:none!important}
 <div class="hud"><div id="goal"></div><div id="info"></div></div>
 <div class="pad steer" style="left:10px"><button data-k="left" aria-label="Влево">◀</button><button data-k="right" aria-label="Вправо">▶</button></div>
 <div class="pad pedals" style="right:10px"><button data-k="down" aria-label="Тормоз и назад">Тормоз</button><button data-k="up" aria-label="Газ">Газ</button></div>
-<div class="player"><label aria-label="Добавить музыку">＋♫<input id="files" type="file" accept="audio/*,.mp3,.m4a" multiple hidden></label><div id="track">Добавьте свою музыку</div><button id="prev" aria-label="Назад">⏮</button><button id="play" aria-label="Играть или пауза">▶</button><button id="next" aria-label="Дальше">⏭</button></div>
+<div class="player"><label aria-label="Добавить музыку">＋♫<input id="files" type="file" accept="audio/*,.mp3,.m4a" multiple hidden></label><div id="track">Добавьте свою музыку</div><button id="radio" aria-label="Радио">📻</button><button id="prev" aria-label="Назад">⏮</button><button id="play" aria-label="Играть или пауза">▶</button><button id="next" aria-label="Дальше">⏭</button></div>
 <div class="menu"><button id="more">☰ Ещё</button><button id="horn" aria-label="Гудок">📣</button><button id="music" aria-label="Плеер" aria-expanded="false">🎵</button><button id="taxi">🚕 Такси</button><div id="money"></div><input id="addr" placeholder="Улица и дом" enterkeyhint="search"><button id="find" aria-label="Проложить маршрут">🔍</button><div id="toast"></div></div>
 <div id="dash"></div>
 <button id="sos">🆘 Подвезти топливо</button>
 <div id="tutor"><div id="lesson"></div><button id="ok"></button></div>
-<div id="panel"><div id="tasks"></div><div>Гараж</div><div id="shop" style="display:contents"></div><button id="pizza">🍕 Доставка пиццы</button><button id="grade"></button><button id="layer"></button><button id="weather">Погода: день</button><button id="mute">Звук: вкл</button><button id="again-tutor">Показать обучение</button><button id="close">Вернуться в игру</button></div>
+<div id="panel"><div id="tasks"></div><div>Гараж</div><div id="shop" style="display:contents"></div><button id="pizza">🍕 Доставка пиццы</button><button id="grade"></button><button id="random">🎲 Случайное место</button><button id="free"></button><button id="layer"></button><button id="weather">Погода: день</button><button id="mute">Звук: вкл</button><button id="again-tutor">Показать обучение</button><button id="close">Вернуться в игру</button></div>
 <div id="load">Загружаю дороги Самары…</div>
 <div id="win"><div id="result"></div><button id="again">Ехать ещё раз</button></div>
 <script>
@@ -126,11 +126,11 @@ function nearest(p) {
 }
 
 async function loadRoads() {
-  const query = '[out:json][timeout:25];way["highway"~"^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|service|pedestrian|track)(_link)?$"](53.180,50.083,53.218,50.128);(._;>;);out body;';
+  const query = '[out:json][timeout:25];way["highway"~"^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|service|pedestrian|track|footway|path|cycleway)(_link)?$"](53.180,50.083,53.218,50.128);(._;>;);out body;';
   const use = data => { if (!data?.elements?.length) throw new Error('пустой ответ'); build(data.elements); };
   // 1) файл roads.json рядом с игрой, 2) сохранённая копия, 3) серверы
   try { const r = await fetch('roads.json'); if (r.ok) return use(await r.json()); } catch (e) {}
-  try { const saved = localStorage.getItem('roads2'); if (saved) return use(JSON.parse(saved)); } catch (e) {}
+  try { const saved = localStorage.getItem('roads3'); if (saved) return use(JSON.parse(saved)); } catch (e) {}
   const servers = ['https://maps.mail.ru/osm/tools/overpass/api/interpreter', 'https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
   const aborts = servers.map(() => new AbortController());
   setTimeout(() => aborts.forEach(x => x.abort()), 35000);
@@ -146,7 +146,7 @@ async function loadRoads() {
     use(data);
     // храним только нужное, чтобы копия поместилась в память телефона
     const slim = data.elements.map(({type, id, lat, lon, nodes, tags}) => ({type, id, lat, lon, nodes, tags: tags && {highway: tags.highway, oneway: tags.oneway, junction: tags.junction, name: tags.name}}));
-    try { localStorage.setItem('roads2', JSON.stringify({elements: slim})); } catch (e) {}
+    try { localStorage.setItem('roads3', JSON.stringify({elements: slim})); } catch (e) {}
   } catch (e) {
     $('load').innerHTML = '<div>Дороги не загрузились. Проверьте интернет.<br><br><button onclick="location.reload()" style="font:inherit;padding:14px 28px;border:0;border-radius:12px">Повторить</button></div>';
   }
@@ -164,7 +164,7 @@ function addRoads(els) {
       edges.add(u + '-' + v);
       a.all.push(v); b.all.push(u);
       // поток машин не заезжает во дворы
-      const main = !/service|pedestrian|track/.test(w.tags.highway);
+      const main = !/service|pedestrian|track|footway|path|cycleway/.test(w.tags.highway);
       if (main && one >= 0) a.out.push(v);
       if (main && one <= 0) b.out.push(u);
       const seg = [a.p, b.p, w.tags.name];
@@ -198,6 +198,9 @@ function build(els) {
     const icon = L.divIcon({className:'', iconSize:[16,29], html:`<svg class="npc" viewBox="0 0 20 36"><rect x="1" y="1" width="18" height="34" rx="6" fill="${pick(colors)}" stroke="#333"/><path d="M4 10h12l-1 6H5zM5 25h10l1 4H4z" fill="#9cc9e0"/><g class="s" fill="#ff1f1f" stroke="#fff"><rect x="6" y="31" width="8" height="5"/></g><g fill="#ffae00" stroke="#000"><g class="l"><circle cx="3" cy="4" r="4"/><circle cx="3" cy="32" r="4"/></g><g class="r"><circle cx="17" cy="4" r="4"/><circle cx="17" cy="32" r="4"/></g></g></svg>`});
     return {m: L.marker(start, {icon}).addTo(map)};
   });
+  const saved = load('at', null);
+  if (saved && nearest(xy(saved)) && nearest(xy(saved)).d < 150) { pos = [saved[0], saved[1]]; heading = saved[2]; }
+  else { pos = ll(nodes.get(pick(roadIds)).p); heading = nearest(xy(pos)).angle; }
   reset();
   $('load').style.display = 'none';
   requestAnimationFrame(frame);
@@ -539,7 +542,7 @@ function extras(dt) {
   const [tank, per100] = specs[ride.id];
   const burn = v * dt / 1000 * per100 / 100 * (1 + Math.max(0, v * 3.6 - 90) / 150) * (weather === 2 ? 1.1 : 1) + 0.8 * dt / 3600;
   fuel = Math.max(0, fuel - burn / tank * 100);
-  if (clock - savedAt > 5) { savedAt = clock; save('fuel', fuel); }
+  if (clock - savedAt > 3) { savedAt = clock; save('fuel', fuel); save('at', [...pos, heading]); }
   if (v < 8 && fuel < 95 && stations.some(s => gap(s.p, me) < 35)) {
     const [got, text] = buy((100 - fuel) / 100 * tank);
     if (got > 0.05) { toast(text); beep(700); }
@@ -729,10 +732,68 @@ function applyLayer() {
 $('layer').onclick = () => { satellite = !satellite; save('satellite', satellite); applyLayer(); };
 applyLayer();
 
+// свободная езда: внутрь домов нельзя
+let free = load('free', true);
+function inHouse(m) {
+  return houses.some(h => {
+    if (gap(h.mid, m) > 150) return false;
+    let inside = false;
+    for (let i = 0, j = h.pts.length - 1; i < h.pts.length; j = i++) {
+      const a = h.pts[i], b = h.pts[j];
+      if ((a[1] > m[1]) !== (b[1] > m[1]) && m[0] < (b[0]-a[0]) * (m[1]-a[1]) / (b[1]-a[1]) + a[0]) inside = !inside;
+    }
+    return inside;
+  });
+}
+const showFree = () => $('free').textContent = 'Езда: ' + (free ? 'везде, кроме домов' : 'только по дорогам');
+$('free').onclick = () => { free = !free; save('free', free); showFree(); };
+showFree();
+$('random').onclick = () => {
+  pos = ll(nodes.get(pick(roadIds)).p); speed = 0; heading = nearest(xy(pos)).angle;
+  trail = []; last2 = null; if (cop) { cop.m.remove(); cop = null; }
+  routeAge = 9; npcs.forEach(c => c.from = null); save('at', [...pos, heading]);
+  $('panel').style.display = 'none';
+};
+// радио без интернета: музыку сочиняет сама игра
+const stations2 = [
+  {name:'Волга FM (синтвейв)', bpm:100, roots:[45,41,48,43], wave:'sawtooth'},
+  {name:'Набережная (лоу-фай)', bpm:74, roots:[50,43,48,45], wave:'triangle'},
+  {name:'Ночная Самара (драйв)', bpm:128, roots:[40,40,43,38], wave:'square'}
+];
+let station = -1, beat = 0, nextBeat = 0, radioTimer;
+function note(midi, at, len, level, type) {
+  const o = ac.createOscillator(), g = ac.createGain();
+  o.type = type; o.frequency.value = 440 * 2 ** ((midi - 69) / 12);
+  g.gain.setValueAtTime(level, at); g.gain.exponentialRampToValueAtTime(0.001, at + len);
+  o.connect(g).connect(ac.destination); o.start(at); o.stop(at + len);
+  return o;
+}
+function schedule() {
+  const st = stations2[station], step = 30 / st.bpm;
+  if (nextBeat < ac.currentTime) nextBeat = ac.currentTime + 0.05;
+  while (nextBeat < ac.currentTime + 0.4) {
+    const root = st.roots[Math.floor(beat / 8) % 4], t = nextBeat;
+    if (beat % 2 === 0) note(48, t, 0.18, 0.25, 'sine').frequency.exponentialRampToValueAtTime(40, t + 0.15);
+    else note(110, t, 0.03, 0.02, 'square');
+    note(root, t, step * 0.9, 0.05, st.wave);
+    note(root + [12,19,24,19,15,19,27,19][beat % 8], t, step * 1.5, 0.035, st.wave);
+    beat++; nextBeat += step;
+  }
+}
+function stopRadio() { clearInterval(radioTimer); station = -1; }
+$('radio').onclick = () => {
+  const next = station + 1;
+  stopRadio(); audio.pause();
+  if (next >= stations2.length || !ac) { $('track').textContent = 'Радио выключено'; return; }
+  station = next; ac.resume(); $('track').textContent = '📻 ' + stations2[station].name;
+  radioTimer = setInterval(schedule, 100);
+};
+audio.addEventListener('play', stopRadio);
+
 function reset() {
   mode = 'stars'; job = null; $('taxi').textContent = '🚕 Такси';
   if (star.getElement()) star.getElement().textContent = '⭐';
-  routeAge = 9; line.setLatLngs([]); pos = [...start]; heading = nearest(xy(pos)).angle; npcs.forEach(c => c.from = null); speed = 0; target = 0; time = 0;
+  routeAge = 9; line.setLatLngs([]); if (!pos) { pos = [...start]; heading = 0; } npcs.forEach(c => c.from = null); speed = 0; target = 0; time = 0;
   star.setLatLng(places[0].slice(1));
   $('win').style.display = 'none';
 }
@@ -758,6 +819,7 @@ function frame(now) {
     speed = Math.max(-12, Math.min(fuel > 0 ? ride.max : 5, speed));
     const turn = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
     heading += turn * (weather === 2 ? 95 : 130) * dt * Math.max(-1, Math.min(1, speed / 10));
+    const before = xy(pos);
     const rad = heading * Math.PI / 180;
     const mLng = 111320 * Math.cos(pos[0] * Math.PI / 180);
     pos[0] += Math.cos(rad) * speed * dt / 111320;
@@ -766,13 +828,16 @@ function frame(now) {
     // держим машину на дороге
     const road = nearest(xy(pos));
     if (road) {
-      if (road.d > 10) {
+      if (free) {
+        if (road.d > 12 && Math.abs(speed) > 14) speed *= Math.pow(0.3, dt); // по бездорожью медленнее
+        if (inHouse(xy(pos)) && !inHouse(before)) { pos = ll(before); speed *= -0.3; beep(80, 0.2, 'sawtooth'); }
+      } else if (road.d > 10) {
         const m = xy(pos), f = 10 / road.d;
         pos = ll([road.q[0] + (m[0]-road.q[0])*f, road.q[1] + (m[1]-road.q[1])*f]);
         speed *= Math.pow(0.4, dt);
       }
       // лёгкая помощь: выравниваем по дороге, когда руль отпущен
-      if (!turn && Math.abs(speed) > 2) {
+      if (!turn && Math.abs(speed) > 2 && road.d <= 10) {
         let diff = ((road.angle - heading) % 180 + 270) % 180 - 90;
         if (Math.abs(diff) < 40) heading += diff * Math.min(1, dt * 3);
       }
