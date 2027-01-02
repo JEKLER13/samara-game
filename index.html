@@ -61,6 +61,14 @@ body:not(.open) .player{display:none!important}
 #ok{border:0;border-radius:12px;padding:14px 36px;font:600 18px system-ui;background:#ffd23f}
 #sos{display:none;position:fixed;right:16px;bottom:calc(190px + env(safe-area-inset-bottom));z-index:1000;border:0;border-radius:10px;padding:10px 12px;font:600 15px system-ui;background:#ffd23f}
 #mini{position:fixed;right:10px;top:38%;width:104px;height:104px;z-index:1000;border-radius:50%;background:#1c2430dd;border:2px solid #fff;pointer-events:none}
+#top{position:fixed;left:10px;top:calc(10px + env(safe-area-inset-top));z-index:1600;display:flex;gap:8px;align-items:center}
+#call{border:0;border-radius:12px;width:46px;height:46px;font-size:24px;background:#1c2430ee}
+#pill{background:#1c2430cc;border-radius:10px;padding:6px 10px;font-size:13px}
+#phone{display:none;position:fixed;left:50%;transform:translateX(-50%);top:calc(64px + env(safe-area-inset-top));width:min(88vw,340px);max-height:68vh;z-index:1500;flex-direction:column;gap:8px;padding:12px;background:#0b0f15;border:3px solid #4a5568;border-radius:32px}
+#screen{display:flex;flex-direction:column;gap:8px;overflow:auto;min-height:0}
+#phone .hud,#phone .menu,#phone .player{position:static;flex-shrink:0}
+#hang{border:0;align-self:center;width:110px;height:24px;border-radius:12px;background:#4a5568;color:#fff;font-size:12px;flex-shrink:0}
+body>#toast{position:fixed;left:64px;right:10px;top:calc(60px + env(safe-area-inset-top));z-index:1550}
 </style>
 </head>
 <body>
@@ -75,6 +83,8 @@ body:not(.open) .player{display:none!important}
 <button id="sos">🆘 Подвезти топливо</button>
 <div id="tutor"><div id="lesson"></div><button id="ok"></button></div>
 <div id="panel"><div id="tasks"></div><div>Гараж</div><div id="shop" style="display:contents"></div><button id="pizza">🍕 Доставка пиццы</button><button id="grade"></button><button id="random">🎲 Случайное место</button><button id="free"></button><button id="share">📨 Похвастаться друзьям</button><button id="layer"></button><button id="weather">Погода: день</button><button id="mute">Звук: вкл</button><button id="again-tutor">Показать обучение</button><button id="close">Вернуться в игру</button></div>
+<div id="top"><button id="call" aria-label="Телефон">📱</button><div id="pill"></div></div>
+<div id="phone"><div id="screen"></div><button id="hang">Закрыть</button></div>
 <div id="load">Загружаю дороги Самары…</div>
 <div id="win"><div id="result"></div><button id="again">Ехать ещё раз</button></div>
 <script>
@@ -889,6 +899,15 @@ $('share').onclick = () => {
   if (tg?.openTelegramLink) tg.openTelegramLink(url); else window.open(url);
 };
 
+// телефон: всё верхнее меню живёт внутри него
+$('screen').append(document.querySelector('.hud'), document.querySelector('.menu'), document.querySelector('.player'));
+document.body.append($('toast'));
+const phone = show => $('phone').style.display = show ? 'flex' : 'none';
+$('call').onclick = () => phone($('phone').style.display !== 'flex');
+$('hang').onclick = () => phone(false);
+for (const id of ['taxi', 'find', 'more']) $(id).addEventListener('click', () => phone(false));
+$('addr').addEventListener('keydown', e => { if (e.key === 'Enter') phone(false); });
+
 function reset() {
   mode = 'stars'; job = null; $('taxi').textContent = '🚕 Такси';
   if (star.getElement()) star.getElement().textContent = '⭐';
@@ -959,6 +978,7 @@ function frame(now) {
     const status = mode === 'taxi' ? (job.riding ? `, везём ${Math.floor(job.time)} с` : ', заказ ждёт')
       : mode === 'stars' ? `, собрано ${target} из ${places.length}, ${Math.floor(time)} с` : '';
     $('info').textContent = `${Math.round(routeLen || dist)} м${status}`;
+    $('pill').textContent = `${'↑↗→↘↓↙←↖'[(Math.round(Math.atan2(dx, dy) / (Math.PI / 4)) + 8) % 8]} ${Math.round(routeLen || dist)} м`;
 
     if (mode !== 'stars') {
       if (dist < 30 && (mode !== 'taxi' || Math.abs(speed) < 5)) { tg?.HapticFeedback?.notificationOccurred('success'); arrived(); }
